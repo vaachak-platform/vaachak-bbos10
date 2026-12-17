@@ -79,8 +79,11 @@ This is the riskiest step and should be proven first (Phase 0):
 1. On the Leap: Settings > Security and Privacy > Development Mode > On. Note
    the device IP shown there (USB networking is usually `169.254.0.1`).
 2. **Rooted device (the Leap used for development):** no debug token is
-   needed. Install the unsigned `build/bar/VaachakLeisure.bar` with your
-   usual sideload method or the `blackberry-deploy` command below.
+   needed. `scripts/build-app-in-docker.sh` packages with `-devMode`, which
+   rooted devices accept unsigned. A plain (non-devMode) unsigned package is
+   rejected with `failure 881 required signatures missing (RDK, AUTHOR)`.
+   To sign with your own keystore instead, package without `-devMode` and run
+   `blackberry-signer -keystore <author.p12> -storepass <pw> VaachakLeisure.bar`.
 3. Installing a `.bar` on a stock (non-rooted) device needs a **debug token** signed
    by BlackBerry's signing servers, which were shut down. Options, in order:
    - An existing debug token / signing keys you already have.
