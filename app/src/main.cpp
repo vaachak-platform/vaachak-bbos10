@@ -1,9 +1,8 @@
 #include <bb/cascades/Application>
+#include <cstdio>
 
 #include "applicationui.hpp"
 #include "logfile.hpp"
-
-#include <cstdio>
 
 using namespace bb::cascades;
 

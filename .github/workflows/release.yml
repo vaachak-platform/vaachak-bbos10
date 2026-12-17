@@ -1,0 +1,106 @@
+name: Release
+
+# Builds Vaachak Leisure for a published GitHub release and attaches:
+#   VaachakLeisure-<version>-unsigned.bar  release package, ready to sign
+#   VaachakLeisure-<version>-devmode.bar   unsigned -devMode build for rooted devices
+#   SHA256SUMS.txt
+#
+# As in the other Vaachak repos, production signing happens only on the
+# maintainer's machine: no signing material is ever given to CI. After this
+# workflow finishes, run scripts/sign-release.sh <tag> <author.p12> locally to
+# sign, verify and attach VaachakLeisure-<version>.bar (docs/RELEASE_SIGNING.md).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build, such as v0.3.0"
+        required: true
+        type: string
+
+permissions:
+  contents: write   # upload release assets
+  packages: write   # cache the GCC 9 toolchain image in GHCR
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  bar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Resolve version
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION="${RELEASE_TAG#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Release tags must look like v1.2.3 (got '$RELEASE_TAG')"
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          sed -i "s|<versionNumber>[^<]*</versionNumber>|<versionNumber>$VERSION</versionNumber>|" app/bar-descriptor.xml
+          sed -i "s|<buildId>[^<]*</buildId>|<buildId>$GITHUB_RUN_NUMBER</buildId>|" app/bar-descriptor.xml
+
+      - name: Free disk space for the 10 GB NDK image
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Get the GCC 9 toolchain image (GHCR cache, else build it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          owner="$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')"
+          key="$(cat toolchain/Dockerfile toolchain/build-gcc9.sh | sha256sum | cut -c1-16)"
+          image="ghcr.io/$owner/bb10-gcc9:$key"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          if ! docker pull "$image"; then
+            docker build --platform linux/amd64 -t "$image" toolchain/
+            docker push "$image"
+          fi
+          echo "BB10_GCC9_IMAGE=$image" >> "$GITHUB_ENV"
+
+      - name: Cross-compile the engine
+        run: scripts/build-engine-bb10.sh
+
+      - name: Package the devMode .bar
+        run: |
+          set -euo pipefail
+          scripts/build-app-in-docker.sh
+          mkdir -p dist
+          cp build/bar/VaachakLeisure.bar "dist/VaachakLeisure-${{ steps.version.outputs.version }}-devmode.bar"
+
+      - name: Package the unsigned release .bar (signed later on the maintainer's machine)
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          VAACHAK_DEVMODE=0 scripts/build-app-in-docker.sh
+          cp build/bar/VaachakLeisure.bar "dist/VaachakLeisure-$VERSION-unsigned.bar"
+          {
+            echo "Unsigned release .bar attached. Sign it locally with:"
+            echo '    scripts/sign-release.sh '"$RELEASE_TAG"' ~/.rim/author.p12'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum ./*.bar | sed 's|  \./|  |' > SHA256SUMS.txt
+          cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+          gh release upload "$RELEASE_TAG" ./*.bar SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"

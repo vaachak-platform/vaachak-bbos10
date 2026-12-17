@@ -1,13 +1,15 @@
 # BB10 GCC 9.3 cross toolchain, layered on the BB10 NDK image.
 #
 # Builds GCC 9.3.0 (C, C++, libstdc++) for arm-blackberry-qnx8eabi with the
-# QNX patches from https://github.com/extrowerk/bb10-gcc9 (didacticode), and
-# reuses the NDK's own binutils 2.24. Installs to /opt/qnx800.
+# QNX patches from https://github.com/extrowerk/bb10-gcc9 (didacticode), plus
+# binutils 2.35. Installs to /opt/qnx800.
 #
 #   docker build --platform linux/amd64 -t vaachak/bb10-gcc9 toolchain/
 #
 # Takes roughly 30-60 minutes on 4 cores.
-ARG BASE_IMAGE=novelprofessor/bbndk
+ARG BASE_IMAGE=novelprofessor/bbndk@sha256:c1c619539c050eae5895eccb6ed5fb3c40a808663402edada44bf1370018727e
+# BASE_IMAGE is pinned by digest above; hadolint cannot see through the ARG.
+# hadolint ignore=DL3006
 FROM --platform=linux/amd64 ${BASE_IMAGE}
 
 USER root

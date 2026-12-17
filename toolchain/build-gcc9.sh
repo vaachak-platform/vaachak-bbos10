@@ -41,7 +41,10 @@ cd "${SRC_DIR}"
 # --- sources -----------------------------------------------------------------
 [ -d "${PATCH_DIR}" ] || git clone --depth 1 https://github.com/extrowerk/bb10-gcc9 "${PATCH_DIR}"
 [ -d gcc-9.3.0 ] || git clone --depth 1 --branch releases/gcc-9.3.0 https://github.com/gcc-mirror/gcc gcc-9.3.0
-BINUTILS_SRC="$(ls -d binutils-2.35* 2>/dev/null | grep -v '\.tar\|\.patch' | head -1 || true)"
+BINUTILS_SRC=""
+for d in binutils-2.35*/; do
+  [ -d "$d" ] && BINUTILS_SRC="${d%/}" && break
+done
 if [ -z "${BINUTILS_SRC}" ]; then
   wget -q https://ftp.gnu.org/gnu/binutils/binutils-2.35.tar.gz
   tar xzf binutils-2.35.tar.gz

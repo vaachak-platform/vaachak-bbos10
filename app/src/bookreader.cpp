@@ -1,18 +1,16 @@
 #include "bookreader.hpp"
 
-#include <bb/ImageData>
-#include <bb/PixelFormat>
-#include <bb/cascades/Image>
-
 #include <QDir>
 #include <QFile>
 #include <QSettings>
 #include <QtConcurrentRun>
+#include <bb/ImageData>
+#include <bb/PixelFormat>
+#include <bb/cascades/Image>
+#include <cstdio>
 
 #include "logfile.hpp"
 #include "vaachak_engine.h"
-
-#include <cstdio>
 
 namespace {
 
@@ -73,11 +71,7 @@ BookReader::~BookReader() {
 
 QString BookReader::position() const {
   if (!m_book || m_pageCount <= 0) return QString();
-  return tr("Chapter %1 of %2 · page %3 of %4")
-      .arg(m_spine + 1)
-      .arg(m_spineCount)
-      .arg(m_page + 1)
-      .arg(m_pageCount);
+  return tr("Chapter %1 of %2 · page %3 of %4").arg(m_spine + 1).arg(m_spineCount).arg(m_page + 1).arg(m_pageCount);
 }
 
 bool BookReader::ensureEngine(int width, int height) {
