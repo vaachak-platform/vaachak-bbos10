@@ -1,0 +1,8 @@
+/* Export only the plain C API; everything C++ (engine, GCC 9 libstdc++,
+   wolfSSL) stays local so it cannot clash with the NDK C++ runtime. */
+{
+  global:
+    vaachak_*;
+  local:
+    *;
+};

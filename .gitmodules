@@ -1,0 +1,18 @@
+[submodule "third_party/vaachak-sticky"]
+	path = third_party/vaachak-sticky
+	url = https://github.com/vaachak-platform/vaachak-sticky
+[submodule "third_party/crossink-simulator"]
+	path = third_party/crossink-simulator
+	url = https://github.com/uxjulia/crossink-simulator
+[submodule "third_party/ArduinoJson"]
+	path = third_party/ArduinoJson
+	url = https://github.com/bblanchon/ArduinoJson
+[submodule "third_party/JPEGDEC"]
+	path = third_party/JPEGDEC
+	url = https://github.com/bitbank2/JPEGDEC
+[submodule "third_party/PNGdec"]
+	path = third_party/PNGdec
+	url = https://github.com/bitbank2/PNGdec
+[submodule "third_party/wolfssl"]
+	path = third_party/wolfssl
+	url = https://github.com/wolfSSL/wolfssl
