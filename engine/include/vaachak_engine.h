@@ -1,0 +1,77 @@
+/*
+ * Vaachak engine C API.
+ *
+ * This is the only header the BlackBerry 10 Cascades app includes. It is
+ * plain C so the app (Qt 4.8, built with the NDK's GCC 4.8 and an older C++
+ * ABI) can link an engine built with a newer compiler: no C++ types, no
+ * exceptions and no STL objects cross this boundary.
+ *
+ * Threading: one engine instance, used from one thread at a time. The app
+ * should run layout on a worker thread and serialize calls.
+ */
+#ifndef VAACHAK_ENGINE_H
+#define VAACHAK_ENGINE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct vaachak_book vaachak_book;
+
+/* Return codes. Negative values are errors. */
+enum {
+  VAACHAK_OK = 0,
+  VAACHAK_ERR_ARG = -1,
+  VAACHAK_ERR_OPEN = -2,
+  VAACHAK_ERR_LAYOUT = -3,
+  VAACHAK_ERR_RANGE = -4,
+  VAACHAK_ERR_NOMEM = -5
+};
+
+typedef struct vaachak_layout {
+  uint16_t page_width;   /* pixels, e.g. 720 on the Leap in portrait */
+  uint16_t page_height;  /* pixels, e.g. 1280 */
+  uint16_t margin;       /* pixels on each side */
+  uint8_t font_size;     /* 0=small, 1=medium, 2=large, 3=x-large */
+  uint8_t hyphenation;   /* 0 or 1 */
+} vaachak_layout;
+
+/*
+ * storage_root: the folder the engine treats as "/". Book paths passed to
+ * vaachak_book_open are relative to it, and the layout cache is written to
+ * <storage_root>/.crosspoint/. On BB10 use the app's data/ folder or
+ * /accounts/1000/shared.
+ */
+int vaachak_engine_init(const char* storage_root, const vaachak_layout* layout);
+void vaachak_engine_shutdown(void);
+
+/* path is a logical path under storage_root, e.g. "/books/alice.epub". */
+vaachak_book* vaachak_book_open(const char* path, int* error_out);
+void vaachak_book_close(vaachak_book* book);
+
+/* Returned strings are owned by the book and valid until it is closed. */
+const char* vaachak_book_title(const vaachak_book* book);
+const char* vaachak_book_author(const vaachak_book* book);
+int vaachak_book_spine_count(const vaachak_book* book);
+
+/* Lays out the chapter if needed (cached on disk), returns its page count. */
+int vaachak_book_page_count(vaachak_book* book, int spine_index);
+
+/*
+ * Renders one page into an 8-bit grayscale buffer (0=black, 255=white),
+ * row-major, page_width * page_height bytes. Suitable for
+ * QImage(buf, w, h, w, QImage::Format_Indexed8) with a gray color table.
+ */
+int vaachak_book_render_page(vaachak_book* book, int spine_index, int page_index, uint8_t* gray_out,
+                             size_t gray_out_size);
+
+const char* vaachak_engine_version(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* VAACHAK_ENGINE_H */

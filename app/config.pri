@@ -1,0 +1,27 @@
+# Hand-written (the Momentics IDE would regenerate this file; we build from
+# the command line instead, see docs/toolchain-ubuntu.md).
+BASEDIR = $$quote($$_PRO_FILE_PWD_)
+
+SOURCES += \
+    $$quote($$BASEDIR/src/main.cpp) \
+    $$quote($$BASEDIR/src/applicationui.cpp) \
+    $$quote($$BASEDIR/src/librarymodel.cpp)
+
+HEADERS += \
+    $$quote($$BASEDIR/src/applicationui.hpp) \
+    $$quote($$BASEDIR/src/librarymodel.hpp)
+
+OTHER_FILES += \
+    $$quote($$BASEDIR/assets/main.qml) \
+    $$quote($$BASEDIR/assets/AppCover.qml) \
+    $$quote($$BASEDIR/assets/BooksTab.qml) \
+    $$quote($$BASEDIR/assets/PlaceholderTab.qml)
+
+INCLUDEPATH += $$quote($$BASEDIR/src)
+
+lupdate_inclusion {
+    SOURCES += $$quote($$BASEDIR/../src/*.cpp) $$quote($$BASEDIR/../assets/*.qml)
+    HEADERS += $$quote($$BASEDIR/../src/*.hpp)
+}
+
+TRANSLATIONS = $$quote($${TARGET}.ts)

@@ -1,0 +1,9 @@
+build/
+build-*/
+.cache/
+compile_commands.json
+app/arm/
+app/x86/
+app/translations/*.ts
+app/translations/*.qm
+*.bar
