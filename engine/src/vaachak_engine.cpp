@@ -50,6 +50,7 @@ struct Engine {
 };
 
 Engine* g_engine = nullptr;
+std::string g_cacheDir = "/.crosspoint";
 
 ReaderRenderSpec makeSpec(const vaachak_layout& layout) {
   ReaderRenderSpec spec;
@@ -72,7 +73,7 @@ extern "C" {
 
 const char* vaachak_engine_version(void) { return "0.1.0-spike"; }
 
-int vaachak_engine_init(const char* storage_root, const vaachak_layout* layout) {
+int vaachak_engine_init(const char* storage_root, const char* cache_dir, const vaachak_layout* layout) {
   if (!storage_root || !layout || layout->page_width == 0 || layout->page_height == 0) return VAACHAK_ERR_ARG;
   if (layout->page_width > HalDisplay::DISPLAY_WIDTH || layout->page_height > HalDisplay::DISPLAY_HEIGHT) {
     LOG_ERR("BB10", "Page %ux%u exceeds engine maximum", layout->page_width, layout->page_height);
@@ -115,7 +116,8 @@ int vaachak_engine_init(const char* storage_root, const vaachak_layout* layout) 
   r.insertFont(BITTER_14_FONT_ID, bitter14.withSize(BITTER_10_FONT_ID, 14));
   r.insertFont(BITTER_16_FONT_ID, bitter16.withSize(BITTER_10_FONT_ID, 16));
 
-  Storage.mkdir("/.crosspoint");
+  g_cacheDir = (cache_dir && *cache_dir) ? cache_dir : "/.crosspoint";
+  Storage.mkdir(g_cacheDir.c_str());
   engine->ready = true;
   g_engine = engine;
   return VAACHAK_OK;
@@ -134,7 +136,7 @@ vaachak_book* vaachak_book_open(const char* path, int* error_out) {
   if (!g_engine || !path) return fail(VAACHAK_ERR_ARG);
   auto* book = new (std::nothrow) vaachak_book();
   if (!book) return fail(VAACHAK_ERR_NOMEM);
-  book->epub = std::make_shared<Epub>(std::string(path), std::string("/.crosspoint"));
+  book->epub = std::make_shared<Epub>(std::string(path), g_cacheDir);
   if (!book->epub->load(true)) {
     LOG_ERR("BB10", "Failed to load %s", path);
     delete book;

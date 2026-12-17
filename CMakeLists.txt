@@ -12,6 +12,7 @@ set(VAACHAK_STICKY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/vaachak-sticky CA
 set(VAACHAK_SIM_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/crossink-simulator CACHE PATH "crossink-simulator checkout")
 set(VAACHAK_JPEGDEC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/JPEGDEC CACHE PATH "bitbank2/JPEGDEC checkout")
 set(VAACHAK_PNGDEC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/PNGdec CACHE PATH "bitbank2/PNGdec checkout")
+set(VAACHAK_WOLFSSL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/wolfssl CACHE PATH "wolfSSL checkout")
 set(VAACHAK_ARDUINOJSON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/ArduinoJson CACHE PATH "ArduinoJson checkout")
 
 if(NOT EXISTS ${VAACHAK_STICKY_DIR}/lib/Epub/Epub.cpp)
@@ -19,6 +20,9 @@ if(NOT EXISTS ${VAACHAK_STICKY_DIR}/lib/Epub/Epub.cpp)
 endif()
 
 add_subdirectory(engine)
-add_subdirectory(tools/vaachak-render)
+option(VAACHAK_BUILD_TOOLS "Build host tools such as vaachak-render" ON)
+if(VAACHAK_BUILD_TOOLS)
+  add_subdirectory(tools/vaachak-render)
+endif()
 
 enable_testing()

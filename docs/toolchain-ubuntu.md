@@ -101,13 +101,39 @@ blackberry-deploy -installApp -device 169.254.0.1 -password <devmode-password> \
 If no deploy path works on the Leap, stop and reconsider before investing in
 Phases 2+.
 
-## 6. Engine for the device (Phase 1b)
+## 6. Engine for the device
 
-`cmake/toolchains/bb10-armle-v7-gcc9.cmake` is a starting point for a
-community GCC 9.x cross toolchain against the NDK sysroot. Still to do:
+The NDK's GCC 4.8 cannot build the C++20 engine, so it is cross-compiled with
+GCC 9.3 for `arm-blackberry-qnx8eabi`, built from source using the
+extrowerk/bb10-gcc9 patches against the NDK sysroot. The engine ships as one
+shared library (`libvaachak_engine.so`) that links GCC 9's libstdc++ statically
+and exports only the C API in `engine/include/vaachak_engine.h`
+(`engine/port/vaachak_engine.map`), so it cannot clash with the NDK C++ runtime
+that Cascades uses.
 
-- Build or obtain GCC 9.3 for `arm-unknown-nto-qnx8.0.0eabi` (Linux host).
-- Cross-build wolfSSL (needed by sticky's content-protection code) or compile
-  it out.
-- Build `libvaachak_engine.a`, link it into `app/` with `-static-libstdc++`,
-  and call it only through `vaachak_engine.h`.
+One-time: build the toolchain image (about 30-60 minutes; it builds binutils
+2.35 and GCC 9.3 on top of `novelprofessor/bbndk`):
+
+```bash
+docker build --platform linux/amd64 -t vaachak/bb10-gcc9 toolchain/
+```
+
+Then, for every build:
+
+```bash
+./scripts/build-engine-bb10.sh      # -> app/lib/armle-v7/libvaachak_engine.so
+./scripts/build-app-in-docker.sh    # -> build/bar/VaachakLeisure.bar (devMode)
+```
+
+Compatibility shims used only for the device build (`VAACHAK_BB10_COMPAT`):
+
+- `engine/port/bb10_compat.h` (force-included): lifts the C99 names that the
+  QNX headers declare only inside `namespace std` (`lldiv_t`, `strtold`) to
+  global scope before libstdc++'s `<cstdlib>` needs them, adds
+  `std::aligned_alloc` on top of `posix_memalign`, and renames the Arduino
+  `delay()` shim, which clashes with QNX's `delay()`.
+- `engine/patches/*.patch`: small GCC 9 fixes applied to a build-tree copy of
+  the sticky sources. The submodule itself is not modified.
+- `engine/src/libstdcxx_compat.cpp`: two `istream::ignore` overloads that
+  libstdc++ only provides in its shared library.
+- wolfSSL is built from the `third_party/wolfssl` submodule (TLS 1.3 off).

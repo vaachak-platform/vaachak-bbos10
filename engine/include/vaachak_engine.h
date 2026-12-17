@@ -19,6 +19,13 @@
 extern "C" {
 #endif
 
+/* Only these functions are exported from the engine shared library. */
+#if defined(__GNUC__)
+#define VAACHAK_API __attribute__((visibility("default")))
+#else
+#define VAACHAK_API
+#endif
+
 typedef struct vaachak_book vaachak_book;
 
 /* Return codes. Negative values are errors. */
@@ -41,34 +48,35 @@ typedef struct vaachak_layout {
 
 /*
  * storage_root: the folder the engine treats as "/". Book paths passed to
- * vaachak_book_open are relative to it, and the layout cache is written to
- * <storage_root>/.crosspoint/. On BB10 use the app's data/ folder or
- * /accounts/1000/shared.
+ * vaachak_book_open are relative to it. On BB10 pass "/" so real paths such
+ * as /accounts/1000/shared/books/x.epub work unchanged.
+ * cache_dir: logical folder for the layout cache (created if missing), e.g.
+ * "<app data>/cache". NULL means "/.crosspoint".
  */
-int vaachak_engine_init(const char* storage_root, const vaachak_layout* layout);
-void vaachak_engine_shutdown(void);
+VAACHAK_API int vaachak_engine_init(const char* storage_root, const char* cache_dir, const vaachak_layout* layout);
+VAACHAK_API void vaachak_engine_shutdown(void);
 
 /* path is a logical path under storage_root, e.g. "/books/alice.epub". */
-vaachak_book* vaachak_book_open(const char* path, int* error_out);
-void vaachak_book_close(vaachak_book* book);
+VAACHAK_API vaachak_book* vaachak_book_open(const char* path, int* error_out);
+VAACHAK_API void vaachak_book_close(vaachak_book* book);
 
 /* Returned strings are owned by the book and valid until it is closed. */
-const char* vaachak_book_title(const vaachak_book* book);
-const char* vaachak_book_author(const vaachak_book* book);
-int vaachak_book_spine_count(const vaachak_book* book);
+VAACHAK_API const char* vaachak_book_title(const vaachak_book* book);
+VAACHAK_API const char* vaachak_book_author(const vaachak_book* book);
+VAACHAK_API int vaachak_book_spine_count(const vaachak_book* book);
 
 /* Lays out the chapter if needed (cached on disk), returns its page count. */
-int vaachak_book_page_count(vaachak_book* book, int spine_index);
+VAACHAK_API int vaachak_book_page_count(vaachak_book* book, int spine_index);
 
 /*
  * Renders one page into an 8-bit grayscale buffer (0=black, 255=white),
  * row-major, page_width * page_height bytes. Suitable for
  * QImage(buf, w, h, w, QImage::Format_Indexed8) with a gray color table.
  */
-int vaachak_book_render_page(vaachak_book* book, int spine_index, int page_index, uint8_t* gray_out,
+VAACHAK_API int vaachak_book_render_page(vaachak_book* book, int spine_index, int page_index, uint8_t* gray_out,
                              size_t gray_out_size);
 
-const char* vaachak_engine_version(void);
+VAACHAK_API const char* vaachak_engine_version(void);
 
 #ifdef __cplusplus
 }

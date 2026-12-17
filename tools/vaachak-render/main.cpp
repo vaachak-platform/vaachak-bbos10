@@ -14,7 +14,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   vaachak_layout layout{720, 1280, 48, 1, 1};  // BlackBerry Leap, portrait
-  if (vaachak_engine_init(argv[1], &layout) != VAACHAK_OK) return 1;
+  if (vaachak_engine_init(argv[1], nullptr, &layout) != VAACHAK_OK) return 1;
 
   int err = 0;
   vaachak_book* book = vaachak_book_open(argv[2], &err);

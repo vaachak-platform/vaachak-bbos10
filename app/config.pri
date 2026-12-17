@@ -5,17 +5,20 @@ BASEDIR = $$quote($$_PRO_FILE_PWD_)
 SOURCES += \
     $$quote($$BASEDIR/src/main.cpp) \
     $$quote($$BASEDIR/src/applicationui.cpp) \
-    $$quote($$BASEDIR/src/librarymodel.cpp)
+    $$quote($$BASEDIR/src/librarymodel.cpp) \
+    $$quote($$BASEDIR/src/bookreader.cpp)
 
 HEADERS += \
     $$quote($$BASEDIR/src/applicationui.hpp) \
-    $$quote($$BASEDIR/src/librarymodel.hpp)
+    $$quote($$BASEDIR/src/librarymodel.hpp) \
+    $$quote($$BASEDIR/src/bookreader.hpp)
 
 OTHER_FILES += \
     $$quote($$BASEDIR/assets/main.qml) \
     $$quote($$BASEDIR/assets/AppCover.qml) \
     $$quote($$BASEDIR/assets/BooksTab.qml) \
-    $$quote($$BASEDIR/assets/PlaceholderTab.qml)
+    $$quote($$BASEDIR/assets/PlaceholderTab.qml) \
+    $$quote($$BASEDIR/assets/ReaderPage.qml)
 
 INCLUDEPATH += $$quote($$BASEDIR/src)
 

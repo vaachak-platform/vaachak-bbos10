@@ -8,10 +8,15 @@ IMAGE="${BBNDK_IMAGE:-novelprofessor/bbndk}"
 mkdir -p "$REPO/build/bar"
 # The image runs as its own "admin" user, so the .bar is streamed out on
 # stdout instead of written to a bind mount (avoids host permission issues).
-docker run --rm --platform linux/amd64 -v "$REPO/app:/src:ro" "$IMAGE" bash -c '
+if [ ! -f "$REPO/app/lib/armle-v7/libvaachak_engine.so" ]; then
+  echo "Missing app/lib/armle-v7/libvaachak_engine.so: run scripts/build-engine-bb10.sh first" >&2
+  exit 1
+fi
+docker run --rm --platform linux/amd64 -v "$REPO:/repo:ro" "$IMAGE" bash -c '
     set -e
     source /home/admin/bin/bbndk/bbndk-env_10_3_1_995.sh >/dev/null
-    cp -r /src /tmp/app && cd /tmp/app
+    mkdir -p /tmp/engine && cp -r /repo/engine/include /tmp/engine/
+    cp -r /repo/app /tmp/app && cd /tmp/app
     make Device-Release >&2
     blackberry-nativepackager -package /tmp/VaachakLeisure.bar -devMode bar-descriptor.xml \
       -configuration Device-Release >&2
