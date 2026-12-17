@@ -8,7 +8,7 @@ that runs.
 - [x] NDK Docker image (`novelprofessor/bbndk`) builds and packages a Cascades
       app from the command line (`scripts/build-app-in-docker.sh`).
 - [x] 4-tab app skeleton (Books, Comics, Audio, Settings) with an Active Frame.
-- [ ] Install the `.bar` on the Leap (debug token / signing path). **Gate.**
+- [ ] Install the `.bar` on the Leap (rooted, so no debug token needed). **Gate.**
 
 ## Phase 1: Engine extraction
 

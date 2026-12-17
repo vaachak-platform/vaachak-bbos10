@@ -78,14 +78,17 @@ This is the riskiest step and should be proven first (Phase 0):
 
 1. On the Leap: Settings > Security and Privacy > Development Mode > On. Note
    the device IP shown there (USB networking is usually `169.254.0.1`).
-2. Installing a `.bar` on a production device needs a **debug token** signed
+2. **Rooted device (the Leap used for development):** no debug token is
+   needed. Install the unsigned `build/bar/VaachakLeisure.bar` with your
+   usual sideload method or the `blackberry-deploy` command below.
+3. Installing a `.bar` on a stock (non-rooted) device needs a **debug token** signed
    by BlackBerry's signing servers, which were shut down. Options, in order:
    - An existing debug token / signing keys you already have.
    - The community tools that the BB10 community uses today (for example
      the walkthrough that accompanies the novelprofessor/bbndk image, or the bbndk-starter-kit's
      notes about the TLS fix that `blackberry-deploy` needs to talk to a
      device).
-3. Deploy:
+4. Deploy:
 
 ```bash
 blackberry-deploy -installApp -device 169.254.0.1 -password <devmode-password> \
