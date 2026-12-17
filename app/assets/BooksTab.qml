@@ -2,6 +2,9 @@ import bb.cascades 1.2
 
 NavigationPane {
     id: nav
+    // A right swipe inside the reader turns back a page; without this the
+    // pane's "peek" gesture pops back to the book list instead.
+    peekEnabled: false
     onPopTransitionEnded: {
         reader.close();
         page.destroy();

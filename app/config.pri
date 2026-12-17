@@ -11,7 +11,8 @@ SOURCES += \
 HEADERS += \
     $$quote($$BASEDIR/src/applicationui.hpp) \
     $$quote($$BASEDIR/src/librarymodel.hpp) \
-    $$quote($$BASEDIR/src/bookreader.hpp)
+    $$quote($$BASEDIR/src/bookreader.hpp) \
+    $$quote($$BASEDIR/src/logfile.hpp)
 
 OTHER_FILES += \
     $$quote($$BASEDIR/assets/main.qml) \
