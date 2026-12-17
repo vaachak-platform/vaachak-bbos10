@@ -5,10 +5,14 @@
 #include <bb/cascades/Image>
 
 #include <QDir>
+#include <QFile>
 #include <QSettings>
 #include <QtConcurrentRun>
 
+#include "logfile.hpp"
 #include "vaachak_engine.h"
+
+#include <cstdio>
 
 namespace {
 
@@ -107,7 +111,11 @@ void BookReader::open(const QString& path, int width, int height) {
   const QByteArray pathUtf8 = path.toUtf8();
   m_book = vaachak_book_open(pathUtf8.constData(), &err);
   if (!m_book) {
-    setStatus(tr("Could not open this book (error %1).").arg(err), false);
+    std::fflush(stderr);
+    const QString why = lastEngineError();
+    setStatus(why.isEmpty() ? tr("Could not open this book (error %1).").arg(err)
+                            : tr("Could not open this book (error %1): %2").arg(err).arg(why),
+              false);
     return;
   }
   m_path = path;
@@ -191,4 +199,25 @@ void BookReader::saveProgress() {
   QSettings settings;
   settings.setValue("progress/" + m_path + "/spine", m_spine);
   settings.setValue("progress/" + m_path + "/page", m_page);
+}
+
+QString lastEngineError() {
+  QFile log(QString::fromLatin1(vaachakLogPath()));
+  if (!log.open(QIODevice::ReadOnly)) return QString();
+  // Only the tail matters; the log is rewritten on every launch.
+  if (log.size() > 16384) log.seek(log.size() - 16384);
+  const QList<QByteArray> lines = log.readAll().split('\n');
+  for (int i = lines.size() - 1; i >= 0; --i) {
+    const QByteArray& line = lines.at(i);
+    const int tag = line.indexOf("[ERR] ");
+    if (tag < 0) continue;
+    // "[ms] [ERR] [ORIGIN] message" -> "ORIGIN: message"
+    QString rest = QString::fromUtf8(line.mid(tag + 6)).trimmed();
+    const int close = rest.indexOf(']');
+    if (rest.startsWith('[') && close > 0) {
+      rest = rest.mid(1, close - 1) + QLatin1String(":") + rest.mid(close + 1);
+    }
+    return rest;
+  }
+  return QString();
 }
