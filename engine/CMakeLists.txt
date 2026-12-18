@@ -48,7 +48,11 @@ if(VAACHAK_BUNDLED_WOLFSSL)
   # which cannot check RSA-4096 roots such as ISRG Root X1 (Let's Encrypt), so
   # most catalog sites failed with "ASN no signer" / "ASN sig error". PUBLIC,
   # because sp_int's size is part of the structs the engine shares with it.
-  target_compile_definitions(wolfssl PUBLIC SP_INT_BITS=4096)
+  # Accept a chain once any certificate in it is trusted, as browsers do. Sites
+  # that also send a cross-signed copy of their root (Cloudflare and Google
+  # Trust Services, for example) otherwise fail with "ASN no signer" because
+  # wolfSSL insists on trusting the topmost certificate sent.
+  target_compile_definitions(wolfssl PUBLIC SP_INT_BITS=4096 WOLFSSL_ALT_CERT_CHAINS)
   set(WOLFSSL_LINK wolfssl)
 else()
   find_package(PkgConfig REQUIRED)
