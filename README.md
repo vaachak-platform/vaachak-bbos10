@@ -1,11 +1,23 @@
 # vaachak-bbos10
 
 Vaachak Leisure for BlackBerry 10 (tested target: BlackBerry Leap, 720x1280).
-A native Cascades app with four tabs (Books, Comics, Audio, Settings) that
-reuses the C++ reading engine from
+A native Cascades app that reuses the C++ reading engine from
 [vaachak-sticky](https://github.com/vaachak-platform/vaachak-sticky).
 
-Status: Phase 0/1 scaffold. See [docs/roadmap.md](docs/roadmap.md).
+Status (0.4.0): Books is complete. It reads EPUB and TXT with pictures,
+anti-aliased text in the phone's own fonts, books in Indian languages, search,
+note pop-ups and StarDict dictionary lookup. Catalogs browse and download
+from Project Gutenberg, Standard Ebooks, ManyBooks, Wikisource (Indian
+languages) and your own OPDS catalogs. Comics and Audio come next. See
+[docs/roadmap.md](docs/roadmap.md).
+
+On the phone:
+
+- Books: any EPUB or TXT in the shared Books, Documents or Downloads folders,
+  or on the media card.
+- Fonts: TTF/OTF files in Documents/Fonts join the phone's own in the Text panel.
+- Dictionaries: StarDict files (.ifo, .idx, .dict or .dict.dz) in
+  Documents/Dictionaries, one folder per dictionary. Touch and hold a word.
 
 ## Layout
 

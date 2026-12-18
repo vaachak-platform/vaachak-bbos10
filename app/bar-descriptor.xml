@@ -2,7 +2,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>org.vaachak.leisure</id>
     <name>Vaachak Leisure</name>
-    <versionNumber>0.3.3</versionNumber>
+    <versionNumber>0.4.0</versionNumber>
     <buildId>1</buildId>
     <description>Offline-first reader for books, comics and audiobooks.</description>
     <author>Vaachak</author>

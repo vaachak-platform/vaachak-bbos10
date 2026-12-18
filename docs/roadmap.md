@@ -18,11 +18,11 @@ that runs.
       POSIX storage.
 - [x] C API (`engine/include/vaachak_engine.h`) and `vaachak-render` tool:
       open EPUB, lay out a chapter, render a 720x1280 page.
-- [ ] EPUB images: they draw as placeholders because the engine expects the
-      reader activity to extract and cache them first. Port that step.
+- [x] EPUB images: extracted from the book and cached on first draw, as in
+      sticky's reader.
 - [ ] GIF support (AnimatedGIF + sticky's patches); currently stubbed.
-- [ ] 1b: cross-compile the engine with GCC 9 for armle-v7 and run
-      `vaachak-render` on the Leap over SSH.
+- [x] 1b: cross-compile the engine with GCC 9 for armle-v7
+      (`scripts/build-engine-bb10.sh`).
 
 ## Phase 2: Books tab
 
@@ -32,11 +32,19 @@ that runs.
       tap/swipe/keyboard turns, progress slider, contents, bookmarks and a
       Text panel (size, spacing, margins, Paper/Sepia/Night, hyphenation);
       Settings tab; Active Frame with the current book.
+- [x] Complete Books (0.4.0):
+  - Anti-aliased text in the phone's own fonts (Slate Pro by default,
+    Georgia, DejaVu, Arial) or TTF/OTF files in Documents/Fonts. Pages are
+    laid out at 3x and averaged down to gray.
+  - Books in Indian languages (Hindi, Marathi, Gujarati, Bengali, Tamil,
+    ...) read in a WebView, which shapes those scripts, paginated with CSS
+    columns.
+  - Search inside a book, footnote pop-ups, StarDict dictionary lookup
+    (touch and hold a word), and TXT files (converted to EPUB once).
+  - Catalogs: Project Gutenberg, Standard Ebooks, ManyBooks, Wikisource in
+    12 Indian languages, and personal OPDS catalogs.
 - [ ] Library index in SQLite (today: QSettings, fine for hundreds of books).
-- [ ] Search inside a book, SD-card fonts, Collections.
-- Text quality: the engine draws 1-bit e-ink glyphs. Replace with an
-  anti-aliased path (grayscale glyph bitmaps or a QPainter backend for the
-  page model) and add fonts sized for 294 ppi.
+- [ ] Collections.
 
 ## Phase 3: Comics
 
@@ -55,7 +63,8 @@ that runs.
 
 ## Phase 5: Network
 
-- Modern TLS via wolfSSL or mbedTLS (C, builds with old compilers). Rust is
-  not an option: Rust has no 32-bit ARM QNX target.
-- Reuse sticky/freeink-sdk code: OPDS parser, KOReader sync, JSON SAX.
+- [x] Modern TLS: the engine's HTTPS client (`engine/src/vaachak_http.cpp`)
+  uses wolfSSL (TLS 1.2/1.3, SNI) with Mozilla's CA list, used by the
+  catalogs.
+- KOReader sync.
 - Vaachak Sync Server and optional AI features.
