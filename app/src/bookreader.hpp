@@ -4,42 +4,92 @@
 #include <QFutureWatcher>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVariant>
 
 struct vaachak_book;
 
 // QML-facing reader. Talks to the engine only through vaachak_engine.h.
-// Layout and rendering run on a worker thread (QtConcurrent); the engine is
-// single-threaded, so only one job runs at a time.
+// Opening, layout, rendering and title/author lookups run on worker threads
+// (QtConcurrent) under engineMutex(), so the UI never blocks on the engine.
 class BookReader : public QObject {
   Q_OBJECT
   Q_PROPERTY(QVariant image READ image NOTIFY pageChanged)
+  Q_PROPERTY(QString path READ path NOTIFY bookChanged)
   Q_PROPERTY(QString title READ title NOTIFY bookChanged)
+  Q_PROPERTY(QString author READ author NOTIFY bookChanged)
   Q_PROPERTY(QString status READ status NOTIFY statusChanged)
   Q_PROPERTY(bool busy READ busy NOTIFY statusChanged)
-  Q_PROPERTY(QString position READ position NOTIFY pageChanged)
+  Q_PROPERTY(QString chapterTitle READ chapterTitle NOTIFY pageChanged)
+  Q_PROPERTY(QString pageLabel READ pageLabel NOTIFY pageChanged)
+  Q_PROPERTY(double progress READ progress NOTIFY pageChanged)
+  Q_PROPERTY(QString progressLabel READ progressLabel NOTIFY pageChanged)
+  Q_PROPERTY(int currentTocIndex READ currentTocIndex NOTIFY pageChanged)
+  Q_PROPERTY(QVariantList toc READ toc NOTIFY bookChanged)
+  Q_PROPERTY(bool bookmarked READ bookmarked NOTIFY bookmarksChanged)
+  Q_PROPERTY(QVariantList bookmarks READ bookmarks NOTIFY bookmarksChanged)
+  // Text and theme settings (persisted; also the defaults for every book).
+  Q_PROPERTY(int fontSize READ fontSize NOTIFY settingsChanged)
+  Q_PROPERTY(int lineSpacing READ lineSpacing NOTIFY settingsChanged)
+  Q_PROPERTY(int margins READ margins NOTIFY settingsChanged)
+  Q_PROPERTY(int theme READ theme NOTIFY settingsChanged)
+  Q_PROPERTY(bool hyphenation READ hyphenation NOTIFY settingsChanged)
+  Q_PROPERTY(QString paperColor READ paperColor NOTIFY settingsChanged)
+  Q_PROPERTY(QString inkColor READ inkColor NOTIFY settingsChanged)
 
  public:
   explicit BookReader(QObject* parent = 0);
   virtual ~BookReader();
 
   QVariant image() const { return m_image; }
+  QString path() const { return m_path; }
   QString title() const { return m_title; }
+  QString author() const { return m_author; }
   QString status() const { return m_status; }
   bool busy() const { return m_busy; }
-  QString position() const;
+  QString chapterTitle() const;
+  QString pageLabel() const;
+  double progress() const { return m_progress; }
+  QString progressLabel() const;
+  int currentTocIndex() const { return m_tocIndex; }
+  QVariantList toc() const { return m_toc; }
+  bool bookmarked() const;
+  QVariantList bookmarks() const;
+  int fontSize() const { return m_fontSize; }
+  int lineSpacing() const { return m_lineSpacing; }
+  int margins() const { return m_margins; }
+  int theme() const { return m_theme; }
+  bool hyphenation() const { return m_hyphenation; }
+  QString paperColor() const;
+  QString inkColor() const;
 
-  Q_INVOKABLE void open(const QString& path, int width, int height);
+  // Starts the engine at the screen size; call once at startup.
+  void start(int width, int height);
+
+  Q_INVOKABLE void open(const QString& path);
   Q_INVOKABLE void next();
   Q_INVOKABLE void previous();
   Q_INVOKABLE void close();
+  Q_INVOKABLE void goToToc(int tocIndex);
+  Q_INVOKABLE void goToProgress(double progress);
+  Q_INVOKABLE void toggleBookmark();
+  Q_INVOKABLE void goToBookmark(int index);
+  Q_INVOKABLE void removeBookmark(int index);
+  // fontSize 0-3, lineSpacing/margins 0-2 (tight/normal/loose,
+  // narrow/medium/wide), theme 0-2 (paper/sepia/night).
+  Q_INVOKABLE void applySettings(int fontSize, int lineSpacing, int margins, int theme, bool hyphenation);
+  // Reads title and author of each EPUB in the background; emits metadataRead.
+  Q_INVOKABLE void readMetadata(const QStringList& paths);
 
   // Worker-thread job result, public for QtConcurrent.
   struct Job {
+    vaachak_book* opened;  // set when the job opened the book
+    int openError;
     int spine;
     int page;
     int pageCount;
     int rc;
+    float progress;
     QByteArray gray;
   };
 
@@ -47,30 +97,52 @@ class BookReader : public QObject {
   void pageChanged();
   void bookChanged();
   void statusChanged();
+  void bookmarksChanged();
+  void settingsChanged();
+  // For the library: what was opened, and where the reader is now.
+  void bookOpened(const QString& path, const QString& title, const QString& author);
+  void positionChanged(const QString& path, double progress);
+  void metadataRead(const QString& path, const QString& title, const QString& author);
 
  private slots:
   void onJobFinished();
+  void onMetadataFinished();
 
  private:
-  void requestPage(int spine, int page, bool fromEnd);
+  void requestPage(int spine, int page, float fraction);
   void setStatus(const QString& status, bool busy);
   void saveProgress();
-  bool ensureEngine(int width, int height);
+  bool initEngine();
+  void loadBookInfo();
+  float pageFraction() const;
 
   vaachak_book* m_book;
   QString m_path;
+  QString m_pendingPath;
   QString m_title;
+  QString m_author;
   QString m_status;
   bool m_busy;
   int m_spine;
   int m_page;
   int m_pageCount;
   int m_spineCount;
+  int m_tocIndex;
+  double m_progress;
   int m_width;
   int m_height;
   bool m_engineReady;
+  int m_fontSize;
+  int m_lineSpacing;
+  int m_margins;
+  int m_theme;
+  bool m_hyphenation;
   QVariant m_image;
+  QByteArray m_lastGray;  // last rendered page, to recolour on a theme change
+  QVariantList m_toc;
+  QStringList m_metadataQueue;
   QFutureWatcher<Job>* m_watcher;
+  QFutureWatcher<QVariantList>* m_metadataWatcher;
 };
 
 #endif

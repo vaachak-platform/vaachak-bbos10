@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Draw Vaachak Leisure's action-bar and tab icons (81x81 white strokes, transparent).
+
+BB10 tints action-bar icons itself, so they are plain white on transparent.
+Run after changing a shape:  python3 tools/icons/make_icons.py
+Writes app/assets/images/ic_*.png and tab_collections.png.
+"""
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+SIZE = 81
+SCALE = 4  # draw large, then downsample for smooth edges
+OUT = Path(__file__).resolve().parents[2] / "app" / "assets" / "images"
+W = 6 * SCALE  # stroke width
+
+
+def canvas():
+    img = Image.new("RGBA", (SIZE * SCALE, SIZE * SCALE), (0, 0, 0, 0))
+    return img, ImageDraw.Draw(img)
+
+
+def p(*xy):
+    """Scale 0-24 design units (like the mockup's SVG viewBox) to pixels."""
+    k = SIZE * SCALE / 24.0
+    return [v * k for v in xy]
+
+
+def line(d, pts):
+    d.line(p(*[c for pt in pts for c in pt]), fill="white", width=W, joint="curve")
+    for x, y in (pts[0], pts[-1]):
+        r = W / 2
+        cx, cy = p(x, y)
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill="white")
+
+
+def save(img, name):
+    img.resize((SIZE, SIZE), Image.LANCZOS).save(OUT / name)
+
+
+def book(d):
+    line(d, [(4, 5.5), (8, 4.6), (12, 6.3), (16, 4.6), (20, 5.5), (20, 18.5), (16, 17.6), (12, 19.3), (8, 17.6),
+             (4, 18.5), (4, 5.5)])
+    line(d, [(12, 6.3), (12, 19.3)])
+
+
+def icons():
+    img, d = canvas()
+    d.ellipse(p(4.5, 4.5, 17.5, 17.5), outline="white", width=W)
+    line(d, [(16, 16), (20.5, 20.5)])
+    save(img, "ic_search.png")
+
+    img, d = canvas()
+    line(d, [(7, 4), (7, 20)]); line(d, [(3.5, 16.5), (7, 20), (10.5, 16.5)])
+    line(d, [(17, 20), (17, 4)]); line(d, [(13.5, 7.5), (17, 4), (20.5, 7.5)])
+    save(img, "ic_sort.png")
+
+    img, d = canvas(); book(d); save(img, "ic_continue.png")
+    img, d = canvas(); book(d); save(img, "tab_books.png")
+
+    img, d = canvas()
+    for y in (6, 12, 18):
+        line(d, [(8, y), (20, y)])
+        cx, cy = p(4.2, y); r = W * 0.7
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill="white")
+    save(img, "ic_contents.png")
+
+    img, d = canvas()
+    line(d, [(6, 3.5), (18, 3.5), (18, 20.5), (12, 16), (6, 20.5), (6, 3.5)])
+    save(img, "ic_bookmark.png")
+
+    img, d = canvas()
+    d.polygon(p(6, 3.5, 18, 3.5, 18, 20.5, 12, 16, 6, 20.5), fill="white")
+    save(img, "ic_bookmarked.png")
+
+    img, d = canvas()
+    line(d, [(3, 19), (8, 5), (13, 19)]); line(d, [(5, 14), (11, 14)])
+    line(d, [(15, 12), (20, 12), (20, 19)]); d.ellipse(p(14.5, 14.5, 20, 19.5), outline="white", width=W)
+    save(img, "ic_text.png")
+
+    img, d = canvas()
+    d.ellipse(p(3, 3, 21, 21), outline="white", width=W)
+    line(d, [(12, 11), (12, 17)])
+    cx, cy = p(12, 7.5); r = W * 0.7
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill="white")
+    save(img, "ic_info.png")
+
+    img, d = canvas(); line(d, [(5, 12.5), (9.5, 17), (19, 7.5)]); save(img, "ic_finished.png")
+
+    img, d = canvas()
+    line(d, [(4, 7), (20, 7)]); line(d, [(9, 7), (9, 4), (15, 4), (15, 7)])
+    line(d, [(6, 7), (7, 20), (17, 20), (18, 7)])
+    save(img, "ic_delete.png")
+
+    img, d = canvas()
+    d.arc(p(4, 4, 20, 20), start=40, end=330, fill="white", width=W)
+    line(d, [(20, 4), (20, 9), (15, 9)])
+    save(img, "ic_rescan.png")
+
+    img, d = canvas()
+    line(d, [(5, 4), (10, 4), (10, 20), (5, 20), (5, 4)])
+    line(d, [(10, 4), (14, 4), (14, 20), (10, 20)])
+    line(d, [(15.5, 4.5), (19.3, 3.6), (22, 19), (18.4, 19.8), (15.5, 4.5)])
+    save(img, "tab_collections.png")
+
+
+if __name__ == "__main__":
+    OUT.mkdir(parents=True, exist_ok=True)
+    icons()
+    print("icons written to", OUT)
