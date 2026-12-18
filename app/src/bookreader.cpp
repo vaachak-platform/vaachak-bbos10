@@ -538,6 +538,15 @@ QString lastEngineError() {
     const QByteArray& line = lines.at(i);
     const int tag = line.indexOf("[ERR] ");
     if (tag < 0) continue;
+    // The engine's own "Failed to load" wrapper says only that the open
+    // failed; prefer the error logged just before it, which says why.
+    if (line.indexOf("[BB10] Failed to load") >= 0 && i > 0) {
+      bool earlier = false;
+      for (int j = i - 1; j >= 0 && j >= i - 40; --j) {
+        if (lines.at(j).indexOf("[ERR] ") >= 0) earlier = true;
+      }
+      if (earlier) continue;
+    }
     // "[ms] [ERR] [ORIGIN] message" -> "ORIGIN: message"
     QString rest = QString::fromUtf8(line.mid(tag + 6)).trimmed();
     const int close = rest.indexOf(']');

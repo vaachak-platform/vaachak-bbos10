@@ -144,7 +144,11 @@ vaachak_book* vaachak_book_open(const char* path, int* error_out) {
   if (!book) return fail(VAACHAK_ERR_NOMEM);
   book->epub = std::make_shared<Epub>(std::string(path), g_cacheDir);
   if (!book->epub->load(true, false, Epub::XLocationLoadMode::Immediate, true)) {
-    LOG_ERR("BB10", "Failed to load %s", path);
+    static const char* const kReasons[] = {"none",      "out of memory", "invalid or unreadable",
+                                           "protected", "loan expired",  "loan clock unavailable"};
+    const unsigned reason = static_cast<unsigned>(book->epub->getLastLoadFailure());
+    LOG_ERR("BB10", "Failed to load %s (%s)", path,
+            reason < sizeof(kReasons) / sizeof(kReasons[0]) ? kReasons[reason] : "unknown");
     delete book;
     return fail(VAACHAK_ERR_OPEN);
   }
