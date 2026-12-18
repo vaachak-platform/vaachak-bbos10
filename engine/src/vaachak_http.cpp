@@ -17,8 +17,8 @@
 #include <sys/time.h>
 #include <sys/types.h>
 #include <unistd.h>
-#include <wolfssl/options.h>
 #include <wolfssl/error-ssl.h>
+#include <wolfssl/options.h>
 #include <wolfssl/ssl.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 
@@ -29,7 +29,8 @@
 
 namespace {
 
-constexpr int kTimeoutSeconds = 30;
+// Gutendex and WS-Export can take most of a minute to answer.
+constexpr int kTimeoutSeconds = 75;
 constexpr int kMaxRedirects = 8;
 constexpr size_t kMaxHeaderBytes = 64 * 1024;
 
@@ -345,8 +346,8 @@ int copyChunked(Connection& conn, FILE* out, Progress& p) {
 
 }  // namespace
 
-extern "C" int vaachak_http_get(const char* url, const char* dest_path, const char* ca_file,
-                                volatile int* cancel, long long* received, long long* total) {
+extern "C" int vaachak_http_get(const char* url, const char* dest_path, const char* ca_file, volatile int* cancel,
+                                long long* received, long long* total) {
   if (!url || !dest_path || !ca_file) return VAACHAK_HTTP_ERR_URL;
   if (received) *received = 0;
   if (total) *total = -1;
@@ -372,11 +373,12 @@ extern "C" int vaachak_http_get(const char* url, const char* dest_path, const ch
     int rc = conn.open(parsed, ca_file, cancel);
     if (rc != 0) return rc;
     const bool defaultPort = (parsed.tls && parsed.port == 443) || (!parsed.tls && parsed.port == 80);
-    const std::string request = "GET " + parsed.path + " HTTP/1.1\r\nHost: " + parsed.host +
-                                (defaultPort ? "" : ":" + std::to_string(parsed.port)) +
-                                "\r\nUser-Agent: VaachakLeisure/1.0 (BlackBerry 10)\r\n" +
-                                (parsed.host == authHost ? authHeader : std::string()) +
-                                "Accept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
+    const std::string request =
+        "GET " + parsed.path + " HTTP/1.1\r\nHost: " + parsed.host +
+        (defaultPort ? "" : ":" + std::to_string(parsed.port)) +
+        "\r\nUser-Agent: VaachakLeisure/1.0 (BlackBerry 10; https://github.com/vaachak-platform/vaachak-bbos10)\r\n" +
+        (parsed.host == authHost ? authHeader : std::string()) +
+        "Accept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
     if (!conn.writeAll(request)) return VAACHAK_HTTP_ERR_IO;
 
     std::string line;

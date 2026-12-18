@@ -250,7 +250,8 @@ bool parseStandardEbooks(const QString& html, const QString& url, QVariantMap& f
     // /ebooks/a/b/downloads/a_b.epub
     QString id = path.mid(8);
     id.replace(QLatin1Char('/'), QLatin1Char('_'));
-    const QString epub = base.resolved(QUrl(path + QLatin1String("/downloads/") + id + QLatin1String(".epub"))).toString();
+    const QString epub =
+        base.resolved(QUrl(path + QLatin1String("/downloads/") + id + QLatin1String(".epub"))).toString();
     entries.append(entry(QLatin1String("book"), title, author, QString(), epub, QString()));
   }
   QString next;
@@ -506,7 +507,7 @@ Catalog::Result downloadJob(Catalog::Request req) {
     // Standard Ebooks first shows a thank-you page whose link carries a
     // one-time download token; follow it once.
     const QString html = QString::fromUtf8(readAndRemove(req.workFile));
-    QRegExp tokenRe(QLatin1String("([^\"'\\s>]*\\.epub\\?download-token=[^\"'&\\s>]+)"));
+    QRegExp tokenRe(QLatin1String("(/ebooks/[^\"'\\s<>?=]+\\.epub\\?download-token=[^\"'&\\s<>]+)"));
     if (tokenRe.indexIn(html) >= 0) {
       const QString next = QUrl(req.url).resolved(QUrl(decodeEntities(tokenRe.cap(1)))).toString();
       status = get(req, next, req.workFile);
@@ -533,8 +534,8 @@ Catalog::Result downloadJob(Catalog::Request req) {
     return result;
   }
   // Other apps (and the library) need to read it.
-  QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::WriteGroup |
-                                  QFile::ReadOther);
+  QFile::setPermissions(path,
+                        QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther);
   result.ok = true;
   result.path = path;
   return result;
@@ -607,8 +608,8 @@ QVariantList Catalog::sources() const {
 QVariantList Catalog::wikisourceLanguages() const {
   QVariantList list;
   for (int i = 0; i < kWikisourceLanguageCount; ++i) {
-    QVariantMap e = entry(QLatin1String("nav"), QString::fromUtf8(kWikisourceLanguages[i].native),
-                          QString(), tr(kWikisourceLanguages[i].name), QString(), QLatin1String("wikisource"));
+    QVariantMap e = entry(QLatin1String("nav"), QString::fromUtf8(kWikisourceLanguages[i].native), QString(),
+                          tr(kWikisourceLanguages[i].name), QString(), QLatin1String("wikisource"));
     e.insert(QLatin1String("search"), QLatin1String("wikisource:") + QLatin1String(kWikisourceLanguages[i].code));
     list.append(e);
   }
