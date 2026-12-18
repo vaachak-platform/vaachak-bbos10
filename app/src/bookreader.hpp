@@ -47,6 +47,10 @@ class BookReader : public QObject {
   Q_PROPERTY(QString webStyle READ webStyle NOTIFY settingsChanged)
   Q_PROPERTY(QString paperColor READ paperColor NOTIFY settingsChanged)
   Q_PROPERTY(QString inkColor READ inkColor NOTIFY settingsChanged)
+  // Search inside the book: results arrive in batches through searchResults.
+  Q_PROPERTY(bool searching READ searching NOTIFY searchStateChanged)
+  // StarDict dictionaries found in documents/Dictionaries (or on the card).
+  Q_PROPERTY(bool hasDictionary READ hasDictionary NOTIFY dictionariesChanged)
 
  public:
   explicit BookReader(QObject* parent = 0);
@@ -79,6 +83,8 @@ class BookReader : public QObject {
   QString webStyle() const;
   QString paperColor() const;
   QString inkColor() const;
+  bool searching() const { return m_searching; }
+  bool hasDictionary() const;
 
   // Starts the engine at the screen size; call once at startup.
   void start(int width, int height);
@@ -102,8 +108,26 @@ class BookReader : public QObject {
   Q_INVOKABLE void webChangeChapter(int direction);
   // Reads title and author of each EPUB in the background; emits metadataRead.
   Q_INVOKABLE void readMetadata(const QStringList& paths);
+  // What a touch at (x, y) on the page hit: {word, link, linkSpine, label,
+  // note}. Empty when nothing (or the engine is busy laying out).
+  Q_INVOKABLE QVariantMap hitAt(int x, int y);
+  Q_INVOKABLE void goToChapter(int spine);
+  Q_INVOKABLE void goToPage(int spine, int page);
+  Q_INVOKABLE void search(const QString& query);
+  Q_INVOKABLE void cancelSearch();
+  // Looks the word up in each dictionary in turn; answers with definitionReady.
+  Q_INVOKABLE void lookUp(const QString& word);
+  Q_INVOKABLE void rescanDictionaries();
 
   // Worker-thread job result, public for QtConcurrent.
+  struct SearchRequest {
+    vaachak_book* book;
+    QString query;
+    int generation;
+    BookReader* reader;
+    volatile int* cancel;
+  };
+
   struct Job {
     vaachak_book* opened;  // set when the job opened the book
     int openError;
@@ -131,10 +155,18 @@ class BookReader : public QObject {
   void webChapterChanged();
   // Web mode: turn one page forward (+1) or back (-1) inside the chapter.
   void webTurn(int direction);
+  void searchStateChanged();
+  // A batch of {spine, page, chapter, snippet, before, match, after}.
+  void searchResults(const QVariantList& results);
+  void dictionariesChanged();
+  // {word, found, headword, definition, dictionary}
+  void definitionReady(const QVariantMap& result);
 
  private slots:
   void onJobFinished();
   void onMetadataFinished();
+  void onSearchHits(int generation, const QVariantList& hits, bool done);
+  void onDefinitionFinished();
 
  private:
   void requestPage(int spine, int page, float fraction);
@@ -183,6 +215,13 @@ class BookReader : public QObject {
   QStringList m_metadataQueue;
   QFutureWatcher<Job>* m_watcher;
   QFutureWatcher<QVariantList>* m_metadataWatcher;
+  QFuture<void> m_searchFuture;
+  volatile int m_searchCancel;
+  int m_searchGeneration;
+  bool m_searching;
+  QStringList m_dictionaries;  // StarDict base paths (no extension)
+  bool m_dictionariesScanned;
+  QFutureWatcher<QVariantMap>* m_dictionaryWatcher;
 };
 
 #endif

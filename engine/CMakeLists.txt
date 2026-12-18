@@ -206,7 +206,11 @@ add_library(vaachak_engine ${_engine_kind}
   src/port_globals.cpp
   src/gif_unsupported.cpp
   src/vaachak_engine.cpp
-  src/vaachak_http.cpp)
+  src/vaachak_http.cpp
+  src/vaachak_dictionary.cpp
+  src/vaachak_txt.cpp
+  ${STICKY}/src/util/Dictionary.cpp
+  ${STICKY}/src/util/DictZip.cpp)
 
 # The patched converters must shadow sticky's copies, so they come first.
 target_include_directories(vaachak_engine BEFORE PRIVATE ${CONVERTERS_ROOT})

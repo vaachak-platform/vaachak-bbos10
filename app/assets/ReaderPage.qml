@@ -1,8 +1,10 @@
 import bb.cascades 1.3
+import bb.system 1.0
 
 // Full-screen page. Tap the left 30% to go back a page, the right 30% to go
 // forward, the middle to show or hide the controls. Swipes and the keyboard
-// (Space/N/P, T for contents, B for bookmark) also work.
+// (Space/N/P, T for contents, B for bookmark, S for search) also work. Tap a
+// note marker to read the note; touch and hold a word to look it up.
 Page {
     id: readerPage
     property bool chrome: false
@@ -11,11 +13,19 @@ Page {
     property bool dragging: false
     property int webPage: 0
     property int webPages: 0
+    property bool longPressed: false
+    property int noteSpine: -1
 
     function pageTouch(event) {
         if (event.isDown()) {
             readerPage.touchDownX = event.windowX;
+            readerPage.longPressed = false;
         } else if (event.isUp()) {
+            if (readerPage.longPressed) {
+                // The finger lifting after a word lookup is not a page tap.
+                readerPage.longPressed = false;
+                return;
+            }
             var dx = event.windowX - readerPage.touchDownX;
             if (dx < -80) {
                 reader.next();
@@ -23,6 +33,8 @@ Page {
                 reader.previous();
             } else if (readerPage.chrome) {
                 readerPage.hideChrome();
+            } else if (!reader.webMode && readerPage.openNoteAt(event.localX, event.localY)) {
+                return;
             } else if (event.windowX < displayWidth * 0.3) {
                 reader.previous();
             } else if (event.windowX > displayWidth * 0.7) {
@@ -30,6 +42,54 @@ Page {
             } else {
                 readerPage.chrome = true;
             }
+        }
+    }
+
+    // A tap on a note marker shows the note; a link without note text (or
+    // "Go to note") jumps to where it points.
+    function openNoteAt(x, y) {
+        var hit = reader.hitAt(x, y);
+        if (!hit.link) {
+            return false;
+        }
+        readerPage.noteSpine = hit.linkSpine;
+        if (hit.note == "") {
+            reader.goToChapter(hit.linkSpine);
+            return true;
+        }
+        noteDialog.title = hit.label != "" ? qsTr("Note %1").arg(hit.label) : qsTr("Note");
+        noteDialog.body = hit.note;
+        noteDialog.show();
+        return true;
+    }
+
+    function lookUpAt(x, y) {
+        if (reader.webMode || readerPage.chrome) {
+            return;
+        }
+        var hit = reader.hitAt(x, y);
+        if (hit.word == undefined || hit.word == "") {
+            return;
+        }
+        readerPage.longPressed = true;
+        reader.lookUp(hit.word);
+    }
+
+    function showDefinition(result) {
+        if (result.noDictionary) {
+            dictionaryToast.body = qsTr("To look up words, copy StarDict dictionaries (.ifo, .idx and .dict files) into Documents/Dictionaries.");
+            dictionaryToast.show();
+        } else if (!result.found) {
+            dictionaryToast.body = qsTr("\"%1\" is not in your dictionaries.").arg(result.word);
+            dictionaryToast.show();
+        } else {
+            definitionDialog.title = result.headword;
+            var text = result.definition;
+            if (text.length > 3000) {
+                text = text.substring(0, 3000) + "…";
+            }
+            definitionDialog.body = text + "\n\n" + result.dictionary;
+            definitionDialog.show();
         }
     }
 
@@ -91,12 +151,16 @@ Page {
 
     // The reader outlives this page: BooksTab calls this before destroying it.
     function cleanup() {
+        reader.cancelSearch();
+        searchSheet.cleanup();
+        reader.definitionReady.disconnect(readerPage.showDefinition);
         reader.webTurn.disconnect(readerPage.webTurn);
         reader.webChapterChanged.disconnect(readerPage.loadWebChapter);
         reader.settingsChanged.disconnect(readerPage.restyleWebPage);
     }
 
     onCreationCompleted: {
+        reader.definitionReady.connect(readerPage.showDefinition);
         reader.webTurn.connect(readerPage.webTurn);
         reader.webChapterChanged.connect(readerPage.loadWebChapter);
         reader.settingsChanged.connect(readerPage.restyleWebPage);
@@ -145,6 +209,13 @@ Page {
             }
         },
         ActionItem {
+            title: qsTr("Search")
+            imageSource: "asset:///images/ic_search.png"
+            enabled: !reader.webMode
+            ActionBar.placement: ActionBarPlacement.OnBar
+            onTriggered: searchSheet.open()
+        },
+        ActionItem {
             title: qsTr("Bookmarks")
             imageSource: "asset:///images/ic_bookmarked.png"
             ActionBar.placement: ActionBarPlacement.InOverflow
@@ -172,6 +243,14 @@ Page {
         Shortcut {
             key: "b"
             onTriggered: reader.toggleBookmark()
+        },
+        Shortcut {
+            key: "s"
+            onTriggered: {
+                if (!reader.webMode) {
+                    searchSheet.open();
+                }
+            }
         }
     ]
 
@@ -191,6 +270,11 @@ Page {
             // Controls drawn on top take their own touches, so only taps on
             // the page itself land here.
             onTouch: readerPage.pageTouch(event)
+            gestureHandlers: [
+                LongPressHandler {
+                    onLongPressed: readerPage.lookUpAt(event.x, event.y)
+                }
+            ]
         }
 
         // Web mode (books in Indian scripts): one chapter in BB10's WebKit,
@@ -369,6 +453,28 @@ Page {
         },
         BookmarksSheet {
             id: bookmarksSheet
+        },
+        SearchSheet {
+            id: searchSheet
+        },
+        SystemDialog {
+            id: noteDialog
+            confirmButton.label: qsTr("Close")
+            customButton.label: qsTr("Go to note")
+            cancelButton.label: undefined
+            onFinished: {
+                if (result == SystemUiResult.CustomButtonSelection && readerPage.noteSpine >= 0) {
+                    reader.goToChapter(readerPage.noteSpine);
+                }
+            }
+        },
+        SystemDialog {
+            id: definitionDialog
+            confirmButton.label: qsTr("Close")
+            cancelButton.label: undefined
+        },
+        SystemToast {
+            id: dictionaryToast
         }
     ]
 }

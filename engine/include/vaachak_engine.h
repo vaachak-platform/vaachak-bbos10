@@ -157,6 +157,70 @@ VAACHAK_API size_t vaachak_book_size(const vaachak_book* book);
 VAACHAK_API int vaachak_http_get(const char* url, const char* dest_path, const char* ca_file, volatile int* cancel,
                                  long long* received, long long* total);
 
+/*
+ * Text of a laid-out page as UTF-8 (words joined by spaces, line-break
+ * hyphens removed), truncated to out_size. Returns the bytes written.
+ */
+VAACHAK_API int vaachak_book_page_text(vaachak_book* book, int spine_index, int page_index, char* out, size_t out_size);
+
+/* One match of vaachak_book_search_spine. */
+typedef struct vaachak_search_hit {
+  int page;          /* page in the chapter */
+  char snippet[240]; /* the match with some text around it, UTF-8 */
+  int match_start;   /* byte offset of the match in snippet */
+  int match_length;  /* its length in bytes */
+} vaachak_search_hit;
+
+/*
+ * Finds query in one chapter (case-insensitive for ASCII letters, curly and
+ * straight quotes alike), laying it out first if needed. Fills up to
+ * max_hits hits in page order and returns how many, or a negative error.
+ */
+VAACHAK_API int vaachak_book_search_spine(vaachak_book* book, int spine_index, const char* query,
+                                          vaachak_search_hit* hits, int max_hits);
+
+/* What a touch on a page landed on. */
+typedef struct vaachak_hit {
+  char word[128];  /* the word under the finger, punctuation trimmed */
+  int link;        /* 1 when the word is a link to a note */
+  int link_spine;  /* the chapter the link points to, or -1 */
+  char label[32];  /* the note's marker, e.g. "12" */
+  char note[2048]; /* the note's text when it could be found, else "" */
+} vaachak_hit;
+
+/*
+ * Hit-tests a touch at (x, y) in page pixels on a rendered page. Returns 1
+ * when it landed on (or next to) a word and fills out, 0 when it hit no
+ * text, or a negative error.
+ */
+VAACHAK_API int vaachak_book_hit(vaachak_book* book, int spine_index, int page_index, int x, int y, vaachak_hit* out);
+
+/*
+ * StarDict dictionary lookup. dict_base is the dictionary's path without
+ * extension (".../Webster/webster" for webster.ifo/.idx/.dict[.dz]), as a
+ * logical path under storage_root. Tries the word as given, its stems
+ * (e.g. "running" -> "run") and the .syn alternate forms. Writes the
+ * matched headword and the definition (HTML when *is_html is set, else
+ * plain text). Returns the definition's length, 0 when not found, or a
+ * negative error. Needs vaachak_engine_init.
+ */
+VAACHAK_API int vaachak_dictionary_lookup(const char* dict_base, const char* word, char* headword_out,
+                                          size_t headword_size, char* definition_out, size_t definition_size,
+                                          int* is_html);
+
+/* The dictionary's name from its .ifo, or "" when it has none. */
+VAACHAK_API int vaachak_dictionary_name(const char* dict_base, char* name_out, size_t name_size);
+
+/*
+ * Converts a plain-text book to an EPUB so it reads like any other: the
+ * text's encoding (UTF-8, UTF-16 or Windows-1252) is detected, blank lines
+ * (or, failing those, line breaks) separate paragraphs, lines such as
+ * "Chapter 3" start chapters, and the language follows the script (Indian
+ * scripts read in the web view). Paths are real file paths. Returns
+ * VAACHAK_OK or an error.
+ */
+VAACHAK_API int vaachak_txt_to_epub(const char* txt_path, const char* epub_path, const char* title);
+
 VAACHAK_API const char* vaachak_engine_version(void);
 
 #ifdef __cplusplus

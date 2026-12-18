@@ -29,7 +29,8 @@ OTHER_FILES += \
     $$quote($$BASEDIR/assets/SettingsTab.qml) \
     $$quote($$BASEDIR/assets/CatalogTab.qml) \
     $$quote($$BASEDIR/assets/CatalogFeedPage.qml) \
-    $$quote($$BASEDIR/assets/AddCatalogSheet.qml)
+    $$quote($$BASEDIR/assets/AddCatalogSheet.qml) \
+    $$quote($$BASEDIR/assets/SearchSheet.qml)
 
 INCLUDEPATH += $$quote($$BASEDIR/src)
 

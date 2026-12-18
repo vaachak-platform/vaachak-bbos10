@@ -4,8 +4,10 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMutexLocker>
+#include <QRegExp>
 #include <QSettings>
 #include <QUrl>
+#include <QVector>
 #include <QtConcurrentRun>
 #include <bb/ImageData>
 #include <bb/PixelFormat>
@@ -37,7 +39,14 @@ struct Request {
   float fraction;  // >= 0: pick the page at this fraction of the chapter
   int width;
   int height;
+  QString txtPath;  // a plain-text book; openPath is its converted EPUB
 };
+
+// StarDict dictionaries: each folder below these that holds an .ifo.
+const char* const kDictionaryRoots[] = {"/accounts/1000/shared/documents/Dictionaries",
+                                        "/accounts/1000/shared/misc/Dictionaries",
+                                        "/accounts/1000/removable/sdcard/Dictionaries"};
+const int kMaxSearchResults = 300;
 
 // Scripts the page engine cannot shape (it draws one glyph per character):
 // the Indian languages Vaachak Leisure reads, as BCP 47 primary subtags.
@@ -80,6 +89,22 @@ BookReader::Job renderJob(Request req) {
   job.progress = 0.0f;
   job.web = false;
   vaachak_book* book = req.book;
+  if (!book && !req.txtPath.isEmpty()) {
+    // Plain text reads through a converted EPUB, made again when the file changes.
+    const QFileInfo txt(req.txtPath);
+    const QFileInfo epub(req.openPath);
+    if (!epub.exists() || epub.lastModified() < txt.lastModified()) {
+      QDir().mkpath(epub.absolutePath());
+      const QByteArray in = QFile::encodeName(req.txtPath);
+      const QByteArray out = QFile::encodeName(req.openPath);
+      const QByteArray title = txt.completeBaseName().toUtf8();
+      job.openError = vaachak_txt_to_epub(in.constData(), out.constData(), title.constData());
+      if (job.openError != VAACHAK_OK) {
+        job.rc = job.openError;
+        return job;
+      }
+    }
+  }
   if (!book) {
     const QByteArray path = req.openPath.toUtf8();
     book = vaachak_book_open(path.constData(), &job.openError);
@@ -200,7 +225,12 @@ BookReader::BookReader(QObject* parent)
       m_height(0),
       m_engineReady(false),
       m_watcher(new QFutureWatcher<Job>(this)),
-      m_metadataWatcher(new QFutureWatcher<QVariantList>(this)) {
+      m_metadataWatcher(new QFutureWatcher<QVariantList>(this)),
+      m_searchCancel(0),
+      m_searchGeneration(0),
+      m_searching(false),
+      m_dictionariesScanned(false),
+      m_dictionaryWatcher(new QFutureWatcher<QVariantMap>(this)) {
   QSettings settings;
   m_fontSize = clampIndex(settings.value("reader/fontSize", 2).toInt(), 3);
   m_lineSpacing = clampIndex(settings.value("reader/lineSpacing", 1).toInt(), 2);
@@ -213,10 +243,12 @@ BookReader::BookReader(QObject* parent)
   scanFonts();
   connect(m_watcher, SIGNAL(finished()), this, SLOT(onJobFinished()));
   connect(m_metadataWatcher, SIGNAL(finished()), this, SLOT(onMetadataFinished()));
+  connect(m_dictionaryWatcher, SIGNAL(finished()), this, SLOT(onDefinitionFinished()));
 }
 
 BookReader::~BookReader() {
   m_metadataWatcher->waitForFinished();
+  m_dictionaryWatcher->waitForFinished();
   close();
   vaachak_engine_shutdown();
 }
@@ -411,16 +443,21 @@ void BookReader::open(const QString& path) {
   const int spine = settings.value("progress/" + path + "/spine", 0).toInt();
   const QVariant fraction = settings.value("progress/" + path + "/fraction");
   setStatus(tr("Opening…"), true);
+  // Plain-text books open through an EPUB made from them (see renderJob).
+  const bool txt = path.endsWith(QLatin1String(".txt"), Qt::CaseInsensitive);
+  const QString hash = QString::number(qHash(path), 16) + "-" + QString::number(QFileInfo(path).size());
+  const QString openPath = txt ? QDir::currentPath() + "/data/txt/" + hash + ".epub" : path;
   const QString webDir = QDir::currentPath() + "/data/web/" + QString::number(qHash(path), 16) + "-" +
                          QString::number(QFileInfo(path).size());
   Request req = {0,
-                 path,
+                 openPath,
                  webDir,
                  spine,
                  settings.value("progress/" + path + "/page", 0).toInt(),
                  fraction.isValid() ? fraction.toFloat() : -1.0f,
                  m_width,
-                 m_height};
+                 m_height,
+                 txt ? path : QString()};
   m_watcher->setFuture(QtConcurrent::run(renderJob, req));
 }
 
@@ -471,7 +508,10 @@ void BookReader::previous() {
 }
 
 void BookReader::close() {
+  cancelSearch();
+  m_searchFuture.waitForFinished();
   m_watcher->waitForFinished();
+  m_dictionaryWatcher->waitForFinished();
   if (m_book) {
     saveProgress();
     QMutexLocker lock(&engineMutex());
@@ -828,3 +868,211 @@ QString lastEngineError() {
   }
   return QString();
 }
+
+// --- Touches, search and dictionary -----------------------------------------
+
+QVariantMap BookReader::hitAt(int x, int y) {
+  QVariantMap result;
+  if (!m_book || m_webMode || m_pageCount <= 0) return result;
+  // A tap must not wait behind a long layout; it just misses instead.
+  if (!engineMutex().tryLock(150)) return result;
+  vaachak_hit hit;
+  const int rc = vaachak_book_hit(m_book, m_spine, m_page, x, y, &hit);
+  engineMutex().unlock();
+  if (rc != 1) return result;
+  result["word"] = QString::fromUtf8(hit.word);
+  result["link"] = hit.link != 0;
+  result["linkSpine"] = hit.link_spine;
+  result["label"] = QString::fromUtf8(hit.label);
+  result["note"] = QString::fromUtf8(hit.note);
+  return result;
+}
+
+void BookReader::goToChapter(int spine) {
+  if (!m_book || m_busy || spine < 0 || spine >= m_spineCount) return;
+  requestPage(spine, 0, -1.0f);
+}
+
+void BookReader::goToPage(int spine, int page) {
+  if (!m_book || m_busy || spine < 0 || spine >= m_spineCount) return;
+  requestPage(spine, page, -1.0f);
+}
+
+namespace {
+
+// Runs on a worker thread, one chapter per engine lock so page turns can
+// go in between. Reports each chapter's hits to the reader as they come.
+void searchJob(const BookReader::SearchRequest& req) {
+  const QByteArray query = req.query.toUtf8();
+  int spines;
+  {
+    QMutexLocker lock(&engineMutex());
+    spines = vaachak_book_spine_count(req.book);
+  }
+  QVector<vaachak_search_hit> hits(50);
+  int total = 0;
+  for (int spine = 0; spine < spines && total < kMaxSearchResults; ++spine) {
+    if (*req.cancel) return;
+    int found;
+    {
+      QMutexLocker lock(&engineMutex());
+      if (*req.cancel) return;
+      found = vaachak_book_search_spine(req.book, spine, query.constData(), hits.data(), hits.size());
+    }
+    if (found <= 0) continue;
+    QVariantList batch;
+    for (int i = 0; i < found && total < kMaxSearchResults; ++i, ++total) {
+      const vaachak_search_hit& h = hits.at(i);
+      const QByteArray snippet(h.snippet);
+      QVariantMap item;
+      item["spine"] = spine;
+      item["page"] = h.page;
+      item["before"] = QString::fromUtf8(snippet.left(h.match_start));
+      item["match"] = QString::fromUtf8(snippet.mid(h.match_start, h.match_length));
+      item["after"] = QString::fromUtf8(snippet.mid(h.match_start + h.match_length));
+      batch << item;
+    }
+    QMetaObject::invokeMethod(req.reader, "onSearchHits", Qt::QueuedConnection, Q_ARG(int, req.generation),
+                              Q_ARG(QVariantList, batch), Q_ARG(bool, false));
+  }
+  QMetaObject::invokeMethod(req.reader, "onSearchHits", Qt::QueuedConnection, Q_ARG(int, req.generation),
+                            Q_ARG(QVariantList, QVariantList()), Q_ARG(bool, true));
+}
+
+}  // namespace
+
+void BookReader::search(const QString& query) {
+  cancelSearch();
+  m_searchFuture.waitForFinished();
+  if (!m_book || m_webMode || query.trimmed().isEmpty()) return;
+  m_searchCancel = 0;
+  ++m_searchGeneration;
+  m_searching = true;
+  emit searchStateChanged();
+  SearchRequest req = {m_book, query.trimmed(), m_searchGeneration, this, &m_searchCancel};
+  m_searchFuture = QtConcurrent::run(searchJob, req);
+}
+
+void BookReader::cancelSearch() {
+  m_searchCancel = 1;
+  if (m_searching) {
+    m_searching = false;
+    emit searchStateChanged();
+  }
+}
+
+void BookReader::onSearchHits(int generation, const QVariantList& hits, bool done) {
+  if (generation != m_searchGeneration) return;
+  if (!hits.isEmpty()) {
+    // Name each hit's chapter after the last contents entry at or before it.
+    QVariantList named;
+    for (int i = 0; i < hits.size(); ++i) {
+      QVariantMap item = hits.at(i).toMap();
+      const int spine = item.value("spine").toInt();
+      QString chapter;
+      for (int t = 0; t < m_toc.size(); ++t) {
+        const QVariantMap entry = m_toc.at(t).toMap();
+        if (entry.value("spine").toInt() <= spine) chapter = entry.value("title").toString();
+      }
+      item["chapter"] = chapter.isEmpty() ? tr("Chapter %1").arg(spine + 1) : chapter;
+      named << item;
+    }
+    emit searchResults(named);
+  }
+  if (done && m_searching) {
+    m_searching = false;
+    emit searchStateChanged();
+  }
+}
+
+void BookReader::rescanDictionaries() {
+  m_dictionaries.clear();
+  for (unsigned r = 0; r < sizeof(kDictionaryRoots) / sizeof(kDictionaryRoots[0]); ++r) {
+    QStringList folders(QString::fromLatin1(kDictionaryRoots[r]));
+    // The root and two levels below it: Dictionaries/<name>/[<inner>/]x.ifo
+    for (int depth = 0; depth < 3 && !folders.isEmpty(); ++depth) {
+      QStringList next;
+      for (int i = 0; i < folders.size(); ++i) {
+        QDir dir(folders.at(i));
+        const QFileInfoList ifos = dir.entryInfoList(QStringList() << "*.ifo", QDir::Files, QDir::Name);
+        for (int k = 0; k < ifos.size(); ++k) {
+          const QString base = ifos.at(k).absolutePath() + "/" + ifos.at(k).completeBaseName();
+          if (QFile::exists(base + ".idx")) m_dictionaries << base;
+        }
+        const QFileInfoList subdirs = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for (int k = 0; k < subdirs.size(); ++k) next << subdirs.at(k).absoluteFilePath();
+      }
+      folders = next;
+    }
+  }
+  m_dictionariesScanned = true;
+  emit dictionariesChanged();
+}
+
+bool BookReader::hasDictionary() const {
+  if (!m_dictionariesScanned) const_cast<BookReader*>(this)->rescanDictionaries();
+  return !m_dictionaries.isEmpty();
+}
+
+namespace {
+
+// StarDict definitions come as plain text, HTML or XDXF; show them as text.
+QString definitionText(const QByteArray& raw) {
+  QString text = QString::fromUtf8(raw);
+  text.replace(QRegExp("<br\\s*/?>", Qt::CaseInsensitive), "\n");
+  text.replace(QRegExp("</(p|div|li|dd|dt|h\\d|tr|blockquote)>", Qt::CaseInsensitive), "\n");
+  text.remove(QRegExp("<[^>]*>"));
+  text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&nbsp;", " ");
+  text.replace("&amp;", "&");
+  text.replace(QRegExp("[ \\t]+"), " ");
+  text.replace(QRegExp("\\n\\s*\\n\\s*\\n+"), "\n\n");
+  return text.trimmed();
+}
+
+QVariantMap dictionaryJob(const QString& word, const QStringList& dictionaries) {
+  QVariantMap result;
+  result["word"] = word;
+  result["found"] = false;
+  const QByteArray w = word.toUtf8();
+  QByteArray definition(32 * 1024, '\0');
+  char headword[256];
+  for (int i = 0; i < dictionaries.size(); ++i) {
+    const QByteArray base = QFile::encodeName(dictionaries.at(i));
+    int html = 0;
+    int n;
+    {
+      QMutexLocker lock(&engineMutex());
+      n = vaachak_dictionary_lookup(base.constData(), w.constData(), headword, sizeof(headword), definition.data(),
+                                    static_cast<size_t>(definition.size()), &html);
+    }
+    if (n <= 0) continue;
+    char name[128];
+    {
+      QMutexLocker lock(&engineMutex());
+      vaachak_dictionary_name(base.constData(), name, sizeof(name));
+    }
+    result["found"] = true;
+    result["headword"] = QString::fromUtf8(headword);
+    result["definition"] = definitionText(QByteArray(definition.constData(), n));
+    result["dictionary"] = name[0] ? QString::fromUtf8(name) : QFileInfo(dictionaries.at(i)).completeBaseName();
+    break;
+  }
+  return result;
+}
+
+}  // namespace
+
+void BookReader::lookUp(const QString& word) {
+  if (word.trimmed().isEmpty() || m_dictionaryWatcher->isRunning()) return;
+  if (!hasDictionary()) {
+    QVariantMap result;
+    result["word"] = word;
+    result["found"] = false;
+    result["noDictionary"] = true;
+    emit definitionReady(result);
+    return;
+  }
+  m_dictionaryWatcher->setFuture(QtConcurrent::run(dictionaryJob, word.trimmed(), m_dictionaries));
+}
+
+void BookReader::onDefinitionFinished() { emit definitionReady(m_dictionaryWatcher->result()); }
