@@ -6,6 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Planned
+
+- Comics: a CBZ reader with page-by-page and webtoon scrolling (next release).
+
+## [1.0.1] - 2026-12-18
+
 ### Changed
 
 - Books and Audiobooks: All is sorted by progress (books under way first,
@@ -15,10 +21,6 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Audiobooks gain a Recent view next to All, Continue and Finished.
 - README and release notes say plainly that the packages install on rooted
   phones only.
-
-### Planned
-
-- Comics: a CBZ reader with page-by-page and webtoon scrolling (next release).
 
 ## [1.0.0] - 2026-12-18
 
@@ -120,7 +122,8 @@ The first stable release: Books, Catalogs and Audiobooks are complete.
 - First build: the vaachak-sticky reading engine cross-compiled for BB10 and
   EPUBs opening on the BlackBerry Leap.
 
-[Unreleased]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/vaachak-platform/vaachak-bbos10/releases/tag/v1.0.0
 [0.5.0]: https://github.com/vaachak-platform/vaachak-bbos10/compare/0f35a99...670727a
 [0.4.0]: https://github.com/vaachak-platform/vaachak-bbos10/compare/8638137...0f35a99
