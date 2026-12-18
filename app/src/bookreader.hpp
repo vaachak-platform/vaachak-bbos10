@@ -29,11 +29,14 @@ class BookReader : public QObject {
   Q_PROPERTY(bool bookmarked READ bookmarked NOTIFY bookmarksChanged)
   Q_PROPERTY(QVariantList bookmarks READ bookmarks NOTIFY bookmarksChanged)
   // Text and theme settings (persisted; also the defaults for every book).
-  Q_PROPERTY(int fontSize READ fontSize NOTIFY settingsChanged)
-  Q_PROPERTY(int lineSpacing READ lineSpacing NOTIFY settingsChanged)
-  Q_PROPERTY(int margins READ margins NOTIFY settingsChanged)
+  // style: fontPoints, lineHeight (%), margin (px), theme (0 paper, 1 sepia,
+  // 2 night), hyphenation, textAlign (0 justified, 1 left, 4 as the book
+  // says), paragraphGap, indent, wordSpacing (-2..4), letterSpacing (-2..5)
+  // and bookStyles. Change one with setStyle(key, value).
+  Q_PROPERTY(QVariantMap style READ style NOTIFY settingsChanged)
+  // The text sizes on offer, in points, smallest first.
+  Q_PROPERTY(QVariantList fontSizes READ fontSizes CONSTANT)
   Q_PROPERTY(int theme READ theme NOTIFY settingsChanged)
-  Q_PROPERTY(bool hyphenation READ hyphenation NOTIFY settingsChanged)
   // Reading fonts: the phone's own (Slate Pro, Georgia, ...) plus any TTF/OTF
   // files in documents/Fonts. fontFamily indexes fontFamilies.
   Q_PROPERTY(QStringList fontFamilies READ fontFamilies NOTIFY settingsChanged)
@@ -74,11 +77,9 @@ class BookReader : public QObject {
   QVariantList toc() const { return m_toc; }
   bool bookmarked() const;
   QVariantList bookmarks() const;
-  int fontSize() const { return m_fontSize; }
-  int lineSpacing() const { return m_lineSpacing; }
-  int margins() const { return m_margins; }
-  int theme() const { return m_theme; }
-  bool hyphenation() const { return m_hyphenation; }
+  QVariantMap style() const;
+  QVariantList fontSizes() const;
+  int theme() const { return m_style.theme; }
   QStringList fontFamilies() const;
   int fontFamily() const;
   bool webMode() const { return m_webMode; }
@@ -102,9 +103,11 @@ class BookReader : public QObject {
   Q_INVOKABLE void toggleBookmark();
   Q_INVOKABLE void goToBookmark(int index);
   Q_INVOKABLE void removeBookmark(int index);
-  // fontSize 0-3, lineSpacing/margins 0-2 (tight/normal/loose,
-  // narrow/medium/wide), theme 0-2 (paper/sepia/night).
-  Q_INVOKABLE void applySettings(int fontSize, int lineSpacing, int margins, int theme, bool hyphenation);
+  // Sets one key of style (see above); out-of-range values are clamped.
+  Q_INVOKABLE void setStyle(const QString& key, const QVariant& value);
+  // Back to the default layout (size, spacing, margins, alignment...);
+  // keeps the theme and the font.
+  Q_INVOKABLE void resetLayout();
   Q_INVOKABLE void setFontFamily(int index);
   // Keeps previewImage up to date with the settings until stopPreview().
   Q_INVOKABLE void startPreview();
@@ -206,11 +209,22 @@ class BookReader : public QObject {
   int m_width;
   int m_height;
   bool m_engineReady;
-  int m_fontSize;
-  int m_lineSpacing;
-  int m_margins;
-  int m_theme;
-  bool m_hyphenation;
+  struct Style {
+    int fontPoints;
+    int lineHeight;
+    int margin;
+    int theme;
+    bool hyphenation;
+    int textAlign;
+    bool paragraphGap;
+    bool indent;
+    int wordSpacing;
+    int letterSpacing;
+    bool bookStyles;
+  };
+  static Style defaultStyle();
+  void applyStyle(const Style& style);
+  Style m_style;
   QString m_fontName;
   bool m_webMode;
   QString m_webDir;

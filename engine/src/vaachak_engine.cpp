@@ -8,6 +8,7 @@
 #include <Epub/Page.h>
 #include <Epub/ReaderRenderSpec.h>
 #include <Epub/Section.h>
+#include <Epub/WordSpacing.h>
 #include <Epub/blocks/ImageBlock.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
@@ -38,7 +39,10 @@ constexpr int kSupersample = 3;
 
 // Text sizes S/M/L/XL as points for HalScalableFont (which sizes at 150 ppi),
 // chosen so the 3x page shows roughly 21/24/27/30 px body text on screen.
-constexpr uint8_t kPointSizes[] = {30, 35, 39, 43};
+// Every size the reader offers (HalScalableFont stops at 44 points). The legacy font_size steps 0-3 are 30, 35, 39
+// and 43; font_points picks the nearest of these.
+constexpr uint8_t kPointSizes[] = {22, 24, 26, 28, 30, 33, 35, 37, 39, 41, 43};
+constexpr uint8_t kLegacyPointSizes[] = {30, 35, 39, 43};
 
 // One TTF/OTF family (regular, bold, italic, bold italic) loaded through
 // sticky's HalScalableFont over FreeType. Missing styles fall back to regular.
@@ -70,7 +74,14 @@ int fontIdFor(uint8_t points) {
   return id ? id : 1;
 }
 
-uint8_t pointsFor(const vaachak_layout& layout) { return kPointSizes[layout.font_size < 4 ? layout.font_size : 1]; }
+uint8_t pointsFor(const vaachak_layout& layout) {
+  if (layout.font_points == 0) return kLegacyPointSizes[layout.font_size < 4 ? layout.font_size : 1];
+  uint8_t best = kPointSizes[0];
+  for (const uint8_t points : kPointSizes) {
+    if (std::abs(points - layout.font_points) < std::abs(best - layout.font_points)) best = points;
+  }
+  return best;
+}
 
 ReaderRenderSpec makeSpec(const vaachak_layout& layout) {
   ReaderRenderSpec spec;
@@ -81,6 +92,13 @@ ReaderRenderSpec makeSpec(const vaachak_layout& layout) {
   // Same range the sticky reader allows (CrossPointSettings::clampedLineHeightPercent).
   const unsigned percent = layout.line_spacing == 0 ? 100U : std::clamp<unsigned>(layout.line_spacing, 70U, 200U);
   spec.lineCompression = static_cast<float>(percent) / 100.0f;
+  // Same encodings as the sticky reader's settings (CrossPointSettings).
+  spec.paragraphAlignment = layout.text_align <= 4 ? layout.text_align : 0;
+  spec.extraParagraphSpacing = layout.paragraph_spacing != 0;
+  spec.forceParagraphIndents = layout.paragraph_indent != 0;
+  spec.wordSpacing = WordSpacing::fromLevel(layout.word_spacing);
+  spec.characterSpacing = static_cast<int8_t>(std::clamp<int>(layout.letter_spacing, -5, 5));
+  spec.embeddedStyle = layout.plain_style == 0;
   return spec;
 }
 

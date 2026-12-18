@@ -25,7 +25,11 @@ OTHER_FILES += \
     $$quote($$BASEDIR/assets/ReaderPage.qml) \
     $$quote($$BASEDIR/assets/ContentsSheet.qml) \
     $$quote($$BASEDIR/assets/BookmarksSheet.qml) \
-    $$quote($$BASEDIR/assets/TextSettings.qml) \
+    $$quote($$BASEDIR/assets/ReaderSettings.qml) \
+    $$quote($$BASEDIR/assets/ReaderSettingsSheet.qml) \
+    $$quote($$BASEDIR/assets/SettingLabel.qml) \
+    $$quote($$BASEDIR/assets/SettingToggle.qml) \
+    $$quote($$BASEDIR/assets/ThemeSwatch.qml) \
     $$quote($$BASEDIR/assets/SettingsTab.qml) \
     $$quote($$BASEDIR/assets/CatalogTab.qml) \
     $$quote($$BASEDIR/assets/CatalogFeedPage.qml) \

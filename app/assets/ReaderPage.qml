@@ -8,7 +8,6 @@ import bb.system 1.0
 Page {
     id: readerPage
     property bool chrome: false
-    property bool textPanel: false
     property real touchDownX: 0
     property bool dragging: false
     property int webPage: 0
@@ -107,7 +106,11 @@ Page {
             "'body{margin:0!important;padding:'+m+'px!important;box-sizing:border-box!important;height:'+H+'px!important;'+" +
             "'-webkit-column-width:'+(W-2*m)+'px!important;-webkit-column-gap:'+(2*m)+'px!important;-webkit-column-fill:auto!important;'+" +
             "'color:'+o.ink+'!important;background:'+o.paper+'!important;font-family:VaachakReading,serif!important;'+" +
-            "'font-size:'+(o.fontPx/d)+'px!important;line-height:'+o.line+'!important}'+" +
+            "'font-size:'+(o.fontPx/d)+'px!important;line-height:'+o.line+'!important;'+" +
+            "'word-spacing:'+(o.wordPx/d)+'px!important;letter-spacing:'+(o.letterPx/d)+'px!important}'+" +
+            "(o.align?'body p,body div,body li{text-align:'+o.align+'!important}':'')+" +
+            "(o.indent?'body p{text-indent:1.5em!important}':'')+" +
+            "(o.gap?'body p{margin-top:0!important;margin-bottom:1em!important}':'')+" +
             "'body *{color:inherit!important;background-color:transparent!important;max-width:100%!important}'+" +
             "'img,svg,image{max-height:'+(H-2*m)+'px!important;height:auto!important}';" +
             "var s=document.createElement('style');s.id='vaachak-style';s.textContent=css;" +
@@ -153,6 +156,7 @@ Page {
     function cleanup() {
         reader.cancelSearch();
         searchSheet.cleanup();
+        settingsSheet.cleanup();
         reader.definitionReady.disconnect(readerPage.showDefinition);
         reader.webTurn.disconnect(readerPage.webTurn);
         reader.webChapterChanged.disconnect(readerPage.loadWebChapter);
@@ -170,17 +174,14 @@ Page {
 
     function hideChrome() {
         chrome = false;
-        textPanel = false;
     }
 
     function showContents() {
         contentsSheet.open();
     }
 
-    function showTextPanel() {
-        textSettings.sync();
-        textPanel = true;
-        chrome = true;
+    function showSettings() {
+        settingsSheet.open();
     }
 
     actions: [
@@ -200,13 +201,7 @@ Page {
             title: qsTr("Text")
             imageSource: "asset:///images/ic_text.png"
             ActionBar.placement: ActionBarPlacement.OnBar
-            onTriggered: {
-                if (readerPage.textPanel) {
-                    readerPage.textPanel = false;
-                } else {
-                    readerPage.showTextPanel();
-                }
-            }
+            onTriggered: readerPage.showSettings()
         },
         ActionItem {
             title: qsTr("Search")
@@ -367,7 +362,7 @@ Page {
             }
         }
 
-        // Bottom panel: position and the progress slider, or the Text panel.
+        // Bottom panel: position and the progress slider.
         // The bottom padding keeps it clear of the action bar.
         Container {
             visible: readerPage.chrome
@@ -376,7 +371,6 @@ Page {
             bottomPadding: 140
 
             Container {
-                visible: !readerPage.textPanel
                 horizontalAlignment: HorizontalAlignment.Fill
                 background: Color.create("#F0262626")
                 leftPadding: 24
@@ -420,30 +414,6 @@ Page {
                 }
             }
 
-            Container {
-                visible: readerPage.textPanel
-                horizontalAlignment: HorizontalAlignment.Fill
-                background: Color.create("#F0262626")
-                ScrollView {
-                    maxHeight: displayHeight * 0.55
-                    scrollViewProperties.scrollMode: ScrollMode.Vertical
-                    TextSettings {
-                        id: textSettings
-                        labelColor: Color.White
-                        leftPadding: 24
-                        rightPadding: 24
-                        topPadding: 16
-                        bottomPadding: 8
-                    }
-                }
-                Button {
-                    text: qsTr("Done")
-                    horizontalAlignment: HorizontalAlignment.Right
-                    rightMargin: 24
-                    bottomMargin: 16
-                    onClicked: readerPage.hideChrome()
-                }
-            }
         }
     }
 
@@ -456,6 +426,9 @@ Page {
         },
         SearchSheet {
             id: searchSheet
+        },
+        ReaderSettingsSheet {
+            id: settingsSheet
         },
         SystemDialog {
             id: noteDialog

@@ -45,6 +45,14 @@ typedef struct vaachak_layout {
   uint8_t font_size;    /* 0=small, 1=medium, 2=large, 3=x-large */
   uint8_t hyphenation;  /* 0 or 1 */
   uint8_t line_spacing; /* line height in percent of the font's, 70-200; 0 means 100 */
+  /* Added in 0.5. Zero keeps the earlier behaviour for each field. */
+  uint8_t font_points;       /* text size in points, 22-43 (nearest offered); 0 uses font_size */
+  uint8_t text_align;        /* 0 justified, 1 left, 2 centre, 3 right, 4 as the book says */
+  uint8_t paragraph_spacing; /* 1: a blank line's worth of space between paragraphs */
+  uint8_t paragraph_indent;  /* 1: indent the first line of every paragraph */
+  int8_t word_spacing;       /* -4 (tighter) to 4 (wider) */
+  int8_t letter_spacing;     /* -5 (tighter) to 5 (wider), half a pixel per step */
+  uint8_t plain_style;       /* 1: ignore the book's own styles (fonts, sizes, spacing) */
 } vaachak_layout;
 
 /*

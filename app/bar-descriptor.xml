@@ -2,7 +2,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>org.vaachak.leisure</id>
     <name>Vaachak Leisure</name>
-    <versionNumber>0.4.0</versionNumber>
+    <versionNumber>0.5.0</versionNumber>
     <buildId>1</buildId>
     <description>Offline-first reader for books, comics and audiobooks.</description>
     <author>Vaachak</author>
@@ -22,12 +22,16 @@
         <systemChrome>none</systemChrome>
     </initialWindow>
 
+    <!-- The Vaachak Leisure icon, as in the Android app; 114 px for the Leap,
+         Z10 and Z30, 144 px for the Passport and Classic. -->
     <icon>
         <image>icon.png</image>
+        <image>icon_144.png</image>
     </icon>
 
     <asset path="assets">assets</asset>
     <asset path="assets/images/icon.png">icon.png</asset>
+    <asset path="assets/images/icon_144.png">icon_144.png</asset>
     <asset path="lib/armle-v7/libvaachak_engine.so" type="Qnx/Elf">lib/libvaachak_engine.so</asset>
 
     <!-- Read books, comics and audiobooks from the shared media folders. -->

@@ -45,6 +45,27 @@ int main(int argc, char** argv) {
     return 2;
   }
   vaachak_layout layout{720, 1280, 48, 1, 1};  // BlackBerry Leap, portrait
+  // VAACHAK_LAYOUT="points,align,gap,indent,word,letter,plain,line%,margin"
+  // tries the reader settings; any field may be left empty.
+  if (const char* spec = std::getenv("VAACHAK_LAYOUT")) {
+    int v[9] = {0, 0, 0, 0, 0, 0, 0, 100, 48};
+    const char* p = spec;
+    for (int i = 0; i < 9 && *p; ++i) {
+      char* end = nullptr;
+      const long n = std::strtol(p, &end, 10);
+      if (end != p) v[i] = static_cast<int>(n);
+      p = *end == ',' ? end + 1 : end;
+    }
+    layout.font_points = static_cast<uint8_t>(v[0]);
+    layout.text_align = static_cast<uint8_t>(v[1]);
+    layout.paragraph_spacing = static_cast<uint8_t>(v[2]);
+    layout.paragraph_indent = static_cast<uint8_t>(v[3]);
+    layout.word_spacing = static_cast<int8_t>(v[4]);
+    layout.letter_spacing = static_cast<int8_t>(v[5]);
+    layout.plain_style = static_cast<uint8_t>(v[6]);
+    layout.line_spacing = static_cast<uint8_t>(v[7]);
+    layout.margin = static_cast<uint16_t>(v[8]);
+  }
   if (vaachak_engine_init(argv[1], nullptr, &layout) != VAACHAK_OK) return 1;
   // Reading font: VAACHAK_FONT_DIR/{regular,bold,italic,bolditalic}.ttf under
   // the storage root, default /fonts.
