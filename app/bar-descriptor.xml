@@ -2,7 +2,7 @@
 <qnx xmlns="http://www.qnx.com/schemas/application/1.0">
     <id>org.vaachak.leisure</id>
     <name>Vaachak Leisure</name>
-    <versionNumber>0.5.0</versionNumber>
+    <versionNumber>1.0.0</versionNumber>
     <buildId>1</buildId>
     <description>Offline-first reader for books, comics and audiobooks.</description>
     <author>Vaachak</author>
@@ -36,6 +36,8 @@
 
     <!-- Read books, comics and audiobooks from the shared media folders. -->
     <permission>access_shared</permission>
+    <!-- Audiobooks keep playing with the screen off or the app minimized. -->
+    <permission>run_when_backgrounded</permission>
 
     <!-- The approved design uses the BB10 dark theme. -->
     <env var="CASCADES_THEME" value="dark"/>

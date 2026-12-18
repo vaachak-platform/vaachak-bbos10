@@ -236,6 +236,39 @@ VAACHAK_API int vaachak_dictionary_name(const char* dict_base, char* name_out, s
  */
 VAACHAK_API int vaachak_txt_to_epub(const char* txt_path, const char* epub_path, const char* title);
 
+/*
+ * Audiobooks. vaachak_audio_probe reads an audio file's length, tags and
+ * chapter marks without decoding it: MP3 (ID3v2 tags and CHAP chapters,
+ * Xing/VBRI or constant bit rate), MP4/M4A/M4B (iTunes tags, Nero chpl
+ * chapters), FLAC, Ogg Vorbis/Opus, WAV and raw AAC (ADTS). Paths are real
+ * file paths; no engine init is needed. Returns VAACHAK_OK, or an error when
+ * the file cannot be read or its format is unknown.
+ */
+#define VAACHAK_AUDIO_MAX_CHAPTERS 200
+typedef struct vaachak_audio_chapter {
+  long long start_ms;
+  char title[128];
+} vaachak_audio_chapter;
+
+typedef struct vaachak_audio_info {
+  long long duration_ms; /* 0 when unknown */
+  char title[256];       /* UTF-8 tags, "" when missing */
+  char artist[256];
+  char album[256];
+  int has_cover; /* 1 when vaachak_audio_cover can write a picture */
+  int chapter_count;
+  vaachak_audio_chapter chapters[VAACHAK_AUDIO_MAX_CHAPTERS];
+} vaachak_audio_info;
+
+VAACHAK_API int vaachak_audio_probe(const char* path, vaachak_audio_info* out);
+
+/*
+ * Writes the cover picture embedded in an audio file (ID3 APIC, MP4 covr,
+ * FLAC PICTURE) to out_path as-is (JPEG or PNG). Returns VAACHAK_OK, or
+ * VAACHAK_ERR_RANGE when the file has none.
+ */
+VAACHAK_API int vaachak_audio_cover(const char* path, const char* out_path);
+
 VAACHAK_API const char* vaachak_engine_version(void);
 
 #ifdef __cplusplus

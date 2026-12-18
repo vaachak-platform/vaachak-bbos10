@@ -3,7 +3,7 @@
 
 BB10 tints action-bar icons itself, so they are plain white on transparent.
 Run after changing a shape:  python3 tools/icons/make_icons.py
-Writes app/assets/images/ic_*.png, tab_collections.png and tab_catalog.png.
+Writes app/assets/images/ic_*.png, tab_collections.png, tab_catalog.png and tab_audio.png.
 """
 from pathlib import Path
 
@@ -121,6 +121,51 @@ def icons():
     img, d = canvas()
     line(d, [(3, 6), (3, 19), (21, 19), (21, 8), (11, 8), (9, 5.5), (3, 5.5), (3, 6)])
     save(img, "ic_folder.png")
+
+    audio_icons()
+
+
+def poly(d, pts):
+    d.polygon(p(*[c for pt in pts for c in pt]), fill="white")
+
+
+def audio_icons():
+    """Audiobook player: transport, chapters, speed and sleep."""
+    img, d = canvas(); poly(d, [(7, 4.5), (19.5, 12), (7, 19.5)]); save(img, "ic_play.png")
+    img, d = canvas()
+    d.rectangle(p(6.5, 5, 10, 19), fill="white"); d.rectangle(p(14, 5, 17.5, 19), fill="white")
+    save(img, "ic_pause.png")
+    img, d = canvas()
+    poly(d, [(19, 5.5), (9, 12), (19, 18.5)]); d.rectangle(p(5, 5.5, 7.5, 18.5), fill="white")
+    save(img, "ic_prev_chapter.png")
+    img, d = canvas()
+    poly(d, [(5, 5.5), (15, 12), (5, 18.5)]); d.rectangle(p(16.5, 5.5, 19, 18.5), fill="white")
+    save(img, "ic_next_chapter.png")
+    img, d = canvas()  # skip back: a ring opening at the top with the arrow head on the left
+    d.arc(p(4, 4, 20, 20), start=-60, end=210, fill="white", width=W)
+    poly(d, [(2.5, 6), (8.5, 3.5), (7.5, 9.5)])
+    save(img, "ic_skip_back.png")
+    img, d = canvas()
+    d.arc(p(4, 4, 20, 20), start=-30, end=240, fill="white", width=W)
+    poly(d, [(21.5, 6), (15.5, 3.5), (16.5, 9.5)])
+    save(img, "ic_skip_forward.png")
+    img, d = canvas()
+    for y in (6, 12, 18):
+        line(d, [(9, y), (20, y)])
+        cx, cy = p(4.5, y); r = W * 0.8
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill="white")
+    save(img, "ic_chapters.png")
+    img, d = canvas()  # sleep: a crescent moon
+    d.ellipse(p(4, 4, 20, 20), fill="white"); d.ellipse(p(9, 1.5, 23, 15.5), fill=(0, 0, 0, 0))
+    save(img, "ic_sleep.png")
+    img, d = canvas()  # speed: a gauge with its needle
+    d.arc(p(3, 5, 21, 23), start=180, end=360, fill="white", width=W)
+    line(d, [(12, 14), (17, 8.5)])
+    save(img, "ic_speed.png")
+    img, d = canvas()  # tab: headphones
+    d.arc(p(4, 4, 20, 20), start=180, end=360, fill="white", width=W)
+    d.rectangle(p(3, 12, 7.5, 20), fill="white"); d.rectangle(p(16.5, 12, 21, 20), fill="white")
+    save(img, "tab_audio.png")
 
 
 if __name__ == "__main__":

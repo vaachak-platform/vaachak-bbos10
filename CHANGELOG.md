@@ -1,0 +1,122 @@
+# Changelog
+
+All notable changes to Vaachak Leisure for BlackBerry 10 are listed here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+and the project uses [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Planned
+
+- Comics: a CBZ reader with page-by-page and webtoon scrolling (next release).
+
+## [1.0.0] - 2026-12-18
+
+The first stable release: Books, Catalogs and Audiobooks are complete.
+
+### Added
+
+- Audiobooks tab. M4B files, or a folder of audio files per book (MP3, M4A,
+  AAC, FLAC, Ogg Vorbis, Opus, WAV), in an Audiobooks folder on the phone or
+  the media card, or in Books, Documents or Downloads.
+- Audiobook shelf with covers, author, length and progress; All, Continue and
+  Finished views; search; sort by recent, title or progress; Rescan.
+- Player: one timeline over all of a book's files, chapters from M4B (Nero)
+  and MP3 (ID3 CHAP) chapter marks or one per file, previous/next chapter,
+  skip back and forward, speeds from 0.5x to 3x remembered per book, and a
+  sleep timer (5 minutes to an hour, or the end of the chapter).
+- Listening carries on with the screen locked or the app minimized; the lock
+  screen and headset buttons play, pause and change chapter. Playback pauses
+  when headphones are unplugged or a call comes in.
+- The listening position is saved every few seconds and on pause, so a book
+  resumes where it stopped.
+- Audiobook skip lengths in Settings.
+- The engine reads audiobook lengths, tags, chapters and cover pictures
+  itself (ID3v2, MP4/M4B, FLAC, Ogg, WAV, ADTS AAC), with fuzz-style checks
+  in CI.
+- README badges, this changelog and a LICENSE file.
+
+## [0.5.0] - 2026-12-18
+
+### Added
+
+- Reader settings inside the book, as in the Android app: a live preview,
+  Display (page colour, font, eleven text sizes) and Layout (alignment, line
+  height, letter and word spacing, margins, paragraph gap and indent,
+  hyphenation, reset), and the book's own styles on or off.
+- A new app icon taken from the Android app.
+
+### Fixed
+
+- Project Gutenberg and ManyBooks failed with "secure connection failed"
+  because their servers send a cross-signed certificate chain.
+
+## [0.4.0] - 2026-12-18
+
+### Added
+
+- Anti-aliased text in the phone's own fonts or TTF/OTF files from
+  Documents/Fonts.
+- Books in Indian languages, shaped by the web view.
+- Pictures in books, search inside a book, footnote pop-ups, StarDict
+  dictionary lookup and plain-text books.
+- Catalogs: Project Gutenberg, Standard Ebooks, ManyBooks, Wikisource in 12
+  Indian languages (most read works, then A to Z) and personal OPDS catalogs.
+- A preview of reading settings in the Settings tab.
+
+### Fixed
+
+- HTTPS to sites with RSA-4096 root certificates failed on the phone.
+- Clearer messages when a secure connection fails.
+
+## [0.3.3] - 2026-12-18
+
+### Fixed
+
+- Unreadable book files are explained instead of showing error -2.
+
+## [0.3.2] - 2026-12-18
+
+### Fixed
+
+- The reason a book failed to open is shown, not only that it failed.
+
+## [0.3.1] - 2026-12-18
+
+### Fixed
+
+- Engine logging is compiled in, so open errors reach the device log.
+
+## [0.3.0] - 2026-12-18
+
+### Added
+
+- The approved library and reader UI: tab menu, Recent/All library with
+  Continue Reading, cover grid, search, sort and a long-press menu; reader
+  with tap, swipe and keyboard page turns, progress slider, contents,
+  bookmarks and a text panel; Settings tab; Active Frame.
+- Qt and QML warnings are written to documents/vaachak-leisure-log.txt.
+
+## [0.2.1] - 2026-12-17
+
+### Fixed
+
+- A right swipe in the reader turns back a page instead of leaving the book.
+
+## [0.1.0] - 2026-12-17
+
+### Added
+
+- First build: the vaachak-sticky reading engine cross-compiled for BB10 and
+  EPUBs opening on the BlackBerry Leap.
+
+[Unreleased]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/vaachak-platform/vaachak-bbos10/releases/tag/v1.0.0
+[0.5.0]: https://github.com/vaachak-platform/vaachak-bbos10/compare/0f35a99...670727a
+[0.4.0]: https://github.com/vaachak-platform/vaachak-bbos10/compare/8638137...0f35a99
+[0.3.3]: https://github.com/vaachak-platform/vaachak-bbos10/commit/8638137
+[0.3.2]: https://github.com/vaachak-platform/vaachak-bbos10/commit/65a1a67
+[0.3.1]: https://github.com/vaachak-platform/vaachak-bbos10/commit/886bd5c
+[0.3.0]: https://github.com/vaachak-platform/vaachak-bbos10/commit/406c980
+[0.2.1]: https://github.com/vaachak-platform/vaachak-bbos10/commit/05d9e5e
+[0.1.0]: https://github.com/vaachak-platform/vaachak-bbos10/commit/750e11a

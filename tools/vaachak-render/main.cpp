@@ -25,6 +25,19 @@ int main(int argc, char** argv) {
     std::printf("txt to epub: %d\n", rc);
     return rc == VAACHAK_OK ? 0 : 1;
   }
+  // --audio file [cover-out]: length, tags and chapters of an audiobook file.
+  if ((argc == 3 || argc == 4) && std::string(argv[1]) == "--audio") {
+    std::vector<vaachak_audio_info> info(1);
+    const int rc = vaachak_audio_probe(argv[2], info.data());
+    std::printf("audio: %d duration_ms %lld title [%s] artist [%s] album [%s] cover %d chapters %d\n", rc,
+                info[0].duration_ms, info[0].title, info[0].artist, info[0].album, info[0].has_cover,
+                info[0].chapter_count);
+    for (int i = 0; i < info[0].chapter_count; ++i) {
+      std::printf("chapter %lld %s\n", info[0].chapters[i].start_ms, info[0].chapters[i].title);
+    }
+    if (argc == 4) std::printf("cover: %d\n", vaachak_audio_cover(argv[2], argv[3]));
+    return rc == VAACHAK_OK ? 0 : 1;
+  }
   if (argc == 5 && std::string(argv[1]) == "--dict") {
     vaachak_layout dictLayout{720, 1280, 48, 1, 1};
     if (vaachak_engine_init(argv[2], nullptr, &dictLayout) != VAACHAK_OK) return 1;
