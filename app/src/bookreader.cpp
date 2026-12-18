@@ -227,6 +227,18 @@ void BookReader::open(const QString& path) {
     setStatus(tr("Could not start the reading engine."), false);
     return;
   }
+  {
+    // A file copied over SSH can keep owner-only permissions the app's user
+    // cannot read; say so plainly instead of a bare engine error code.
+    QFile probe(path);
+    if (!probe.open(QIODevice::ReadOnly)) {
+      setStatus(tr("Vaachak can't read this file (%1). If you copied it to the phone over SSH, run "
+                   "\"chmod 644\" on it and try again.")
+                    .arg(probe.errorString()),
+                false);
+      return;
+    }
+  }
   m_pendingPath = path;
   m_title = path.section('/', -1);
   m_author.clear();
