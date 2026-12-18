@@ -8,6 +8,7 @@
 #include <Epub/Page.h>
 #include <Epub/ReaderRenderSpec.h>
 #include <Epub/Section.h>
+#include <Epub/blocks/ImageBlock.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
@@ -152,6 +153,8 @@ vaachak_book* vaachak_book_open(const char* path, int* error_out) {
     delete book;
     return fail(VAACHAK_ERR_OPEN);
   }
+  // Retry images that failed in an earlier book or session.
+  ImageBlock::clearSessionRenderFailures();
   if (error_out) *error_out = VAACHAK_OK;
   return book;
 }
@@ -187,6 +190,10 @@ int vaachak_book_page_count(vaachak_book* book, int spine_index) {
   return rc == VAACHAK_OK ? book->section->pageCount : rc;
 }
 
+static bool extractImage(void* context, const char* source, const char* destination) {
+  return static_cast<Epub*>(context)->extractItemToFile(source, destination);
+}
+
 int vaachak_book_render_page(vaachak_book* book, int spine_index, int page_index, uint8_t* gray_out,
                              size_t gray_out_size) {
   const int rc = ensureSection(book, spine_index);
@@ -198,11 +205,17 @@ int vaachak_book_render_page(vaachak_book* book, int spine_index, int page_index
 
   std::unique_ptr<Page> page = book->section->loadPage(page_index);
   if (!page) return VAACHAK_ERR_LAYOUT;
+  // Images: layout only read their headers. As in sticky's reader, extract
+  // each one from the EPUB into the book's cache on first draw; the decoder
+  // then writes a dithered pixel cache next to it for later visits. Without
+  // an extractor every image draws as a placeholder box.
+  ImageBlock::setExtractor(book->epub.get(), extractImage, nullptr);
   GfxRenderer& r = *g_engine->renderer;
   r.clearScreen();
   // imageGrayscale=false: dither images into the 1-bit pass; this display has
   // no e-ink grayscale planes.
   page->render(r, makeSpec(L).fontId, L.margin, L.margin, true, false);
+  ImageBlock::setExtractor(nullptr, nullptr, nullptr);
 
   // Expand the 1-bit framebuffer (MSB first, 1 = white) to 8-bit gray.
   const uint8_t* fb = display.getFrameBuffer();

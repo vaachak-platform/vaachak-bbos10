@@ -108,6 +108,33 @@ if(VAACHAK_BB10_COMPAT)
   endforeach()
 endif()
 
+# Images: sticky's DirectPixelWriter indexes the framebuffer with a uint16_t,
+# which fits its 800x480 panel (48,000 bytes) but wraps on 720x1280
+# (115,200 bytes), so pictures landed in the wrong place. Build from a copy of
+# the converters folder with that index widened to size_t. The whole folder is
+# copied because the converters include the header from their own directory.
+set(CONVERTERS_SRC ${STICKY}/lib/Epub/Epub/converters)
+set(CONVERTERS_ROOT ${CMAKE_CURRENT_BINARY_DIR}/converters-fix)
+set(CONVERTERS_DIR ${CONVERTERS_ROOT}/Epub/converters)
+file(GLOB converter_files ${CONVERTERS_SRC}/*)
+file(MAKE_DIRECTORY ${CONVERTERS_DIR})
+foreach(f ${converter_files})
+  get_filename_component(name ${f} NAME)
+  configure_file(${f} ${CONVERTERS_DIR}/${name} COPYONLY)
+  if(name MATCHES "\\.cpp$")
+    list(REMOVE_ITEM ENGINE_SOURCES ${f})
+    list(APPEND ENGINE_SOURCES ${CONVERTERS_DIR}/${name})
+  endif()
+endforeach()
+file(READ ${CONVERTERS_DIR}/DirectPixelWriter.h dpw)
+set(dpw_old "const uint16_t byteIndex = static_cast<uint16_t>(")
+string(FIND "${dpw}" "${dpw_old}" dpw_at)
+if(dpw_at EQUAL -1)
+  message(FATAL_ERROR "DirectPixelWriter.h changed upstream; re-check the framebuffer index width")
+endif()
+string(REPLACE "${dpw_old}" "const size_t byteIndex = static_cast<size_t>(" dpw "${dpw}")
+file(WRITE ${CONVERTERS_DIR}/DirectPixelWriter.h "${dpw}")
+
 # GIF decoding needs bitbank2/AnimatedGIF plus sticky's patch script; it is
 # out of scope for the first engine spike (see docs/roadmap.md).
 list(FILTER ENGINE_SOURCES EXCLUDE REGEX "Gif(ToFramebuffer|ToBmp)Converter\\.cpp$")
@@ -140,6 +167,13 @@ endif()
 set(DECODER_SOURCES ${JPEGDEC_DIR}/src/JPEGDEC.cpp ${VAACHAK_PNGDEC_DIR}/src/PNGdec.cpp)
 file(GLOB PNGDEC_ZLIB ${VAACHAK_PNGDEC_DIR}/src/*.c)
 list(APPEND DECODER_SOURCES ${PNGDEC_ZLIB})
+# PNGdec's zlib copies 4 bytes at a time through unaligned pointers, but only
+# on 64-bit hosts (its ALLOWS_UNALIGNED test); the 32-bit ARM device build
+# takes the byte-by-byte path. Keep the host sanitizer build from failing on
+# that deliberate, host-only shortcut.
+if(CMAKE_C_FLAGS MATCHES "sanitize")
+  set_source_files_properties(${PNGDEC_ZLIB} PROPERTIES COMPILE_OPTIONS "-fno-sanitize=alignment")
+endif()
 
 # POSIX shims from crossink-simulator: storage, ESP/Serial globals, decoders.
 set(SIM_SOURCES
@@ -160,6 +194,8 @@ add_library(vaachak_engine ${_engine_kind}
   src/gif_unsupported.cpp
   src/vaachak_engine.cpp)
 
+# The patched converters must shadow sticky's copies, so they come first.
+target_include_directories(vaachak_engine BEFORE PRIVATE ${CONVERTERS_ROOT})
 target_include_directories(vaachak_engine
   PUBLIC include
   PRIVATE
@@ -212,6 +248,9 @@ target_compile_definitions(vaachak_engine PRIVATE
   # Engine errors and info go to stderr, which the app sends to
   # documents/vaachak-leisure-log.txt. Without ENABLE_SERIAL_LOG every
   # LOG_* call compiles to nothing. Level 1 = errors + info (no debug noise).
+  # As in sticky's platformio.ini: PNG scanlines up to 2048 px wide (the
+  # library default stops at 320 px and fails book illustrations).
+  PNG_MAX_BUFFERED_PIXELS=16416
   ENABLE_SERIAL_LOG=1
   LOG_LEVEL=1
   CROSSPOINT_SIM_USE_NATIVE_DECODERS=1
