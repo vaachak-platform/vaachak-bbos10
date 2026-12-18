@@ -18,6 +18,19 @@ sudo apt-get install -y build-essential cmake ninja-build python3 \
   pkg-config libwolfssl-dev git docker.io
 ```
 
+Let your user run Docker without sudo, then check it works:
+
+```bash
+sudo usermod -aG docker $USER
+newgrp docker
+sudo systemctl enable --now docker
+docker run --rm hello-world
+```
+
+`newgrp` applies the group to the current terminal; log out and back in to
+apply it everywhere. Without this, Docker commands fail with `permission
+denied while trying to connect to the docker API`.
+
 ## 2. Clone with submodules
 
 On macOS or another zsh shell, run `setopt interactivecomments` first if you
