@@ -137,6 +137,26 @@ VAACHAK_API int vaachak_read_metadata(const char* path, char* title_out, size_t 
 /* Size of the EPUB's text content in bytes, for "time left" estimates. */
 VAACHAK_API size_t vaachak_book_size(const vaachak_book* book);
 
+/*
+ * Downloads (catalogs). HTTP/1.1 over wolfSSL with the CA bundle in ca_file
+ * (PEM). Follows redirects and writes the final response body to dest_path
+ * (an absolute path; written to dest_path.part first). Returns the final HTTP
+ * status, or a negative VAACHAK_HTTP_ERR_* code. Blocking: call it on a worker
+ * thread. Setting *cancel non-zero stops it; received and total (-1 when
+ * unknown) report progress. Any of cancel, received and total may be NULL.
+ */
+#define VAACHAK_HTTP_ERR_URL (-1)
+#define VAACHAK_HTTP_ERR_DNS (-2)
+#define VAACHAK_HTTP_ERR_CONNECT (-3)
+#define VAACHAK_HTTP_ERR_TLS (-4)
+#define VAACHAK_HTTP_ERR_IO (-5)
+#define VAACHAK_HTTP_ERR_PROTOCOL (-6)
+#define VAACHAK_HTTP_ERR_WRITE (-7)
+#define VAACHAK_HTTP_ERR_CANCELLED (-8)
+#define VAACHAK_HTTP_ERR_REDIRECTS (-9)
+VAACHAK_API int vaachak_http_get(const char* url, const char* dest_path, const char* ca_file, volatile int* cancel,
+                                 long long* received, long long* total);
+
 VAACHAK_API const char* vaachak_engine_version(void);
 
 #ifdef __cplusplus

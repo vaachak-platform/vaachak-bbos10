@@ -8,10 +8,27 @@ TabbedPane {
     showTabsOnActionBar: false
 
     Tab {
+        id: booksTab
         title: qsTr("Books")
         description: library.bookCount == 1 ? qsTr("1 book") : qsTr("%1 books").arg(library.bookCount)
         imageSource: "asset:///images/tab_books.png"
-        BooksTab {}
+        BooksTab {
+            id: booksNav
+        }
+    }
+    Tab {
+        title: qsTr("Catalogs")
+        description: qsTr("Gutenberg, Standard Ebooks, Wikisource")
+        imageSource: "asset:///images/tab_catalog.png"
+        CatalogTab {
+            onReadBook: {
+                tabs.activeTab = booksTab;
+                // With a book already open, Books just comes to the front.
+                if (booksNav.count() == 1) {
+                    booksNav.openBook(path);
+                }
+            }
+        }
     }
     Tab {
         title: qsTr("Comics")

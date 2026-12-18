@@ -37,7 +37,9 @@ if(VAACHAK_BUNDLED_WOLFSSL)
   set(WOLFSSL_CURVE25519 yes CACHE STRING "" FORCE)
   set(WOLFSSL_PKCS12 yes CACHE STRING "" FORCE)
   set(WOLFSSL_OPENSSLEXTRA no CACHE STRING "" FORCE)
-  set(WOLFSSL_TLS13 no CACHE STRING "" FORCE)
+  # Catalog downloads: TLS 1.2/1.3 with SNI (vaachak_http.cpp).
+  set(WOLFSSL_TLS13 yes CACHE STRING "" FORCE)
+  set(WOLFSSL_SNI yes CACHE STRING "" FORCE)
   # wolfSSL builds with -Werror; newer compilers warn in its TLS code.
   string(APPEND CMAKE_C_FLAGS " -Wno-error")
   add_subdirectory(${VAACHAK_WOLFSSL_DIR} ${CMAKE_CURRENT_BINARY_DIR}/wolfssl EXCLUDE_FROM_ALL)
@@ -203,7 +205,8 @@ add_library(vaachak_engine ${_engine_kind}
   ${CP_SOURCES} ${FONT_SOURCES}
   src/port_globals.cpp
   src/gif_unsupported.cpp
-  src/vaachak_engine.cpp)
+  src/vaachak_engine.cpp
+  src/vaachak_http.cpp)
 
 # The patched converters must shadow sticky's copies, so they come first.
 target_include_directories(vaachak_engine BEFORE PRIVATE ${CONVERTERS_ROOT})
@@ -285,6 +288,10 @@ if(VAACHAK_BB10_COMPAT)
   target_sources(vaachak_engine PRIVATE src/libstdcxx_compat.cpp)
 endif()
 target_link_libraries(vaachak_engine PUBLIC ${WOLFSSL_LINK})
+if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
+  # getaddrinfo and the BSD socket calls live in libsocket on QNX.
+  target_link_libraries(vaachak_engine PRIVATE socket)
+endif()
 set_target_properties(vaachak_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(VAACHAK_ENGINE_SHARED)
   # Hide every C++ symbol (engine, libstdc++, wolfSSL) so the GCC 9 runtime

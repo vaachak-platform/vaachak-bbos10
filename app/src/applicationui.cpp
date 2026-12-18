@@ -13,12 +13,13 @@
 #include <bb/system/SystemUiResult>
 
 #include "bookreader.hpp"
+#include "catalog.hpp"
 #include "librarymodel.hpp"
 
 using namespace bb::cascades;
 
 ApplicationUI::ApplicationUI(Application* app)
-    : QObject(app), m_library(new LibraryModel(this)), m_reader(new BookReader(this)) {
+    : QObject(app), m_library(new LibraryModel(this)), m_reader(new BookReader(this)), m_catalog(new Catalog(this)) {
   // Confirmation dialogs and toasts used from QML (import bb.system 1.0).
   qmlRegisterType<bb::system::SystemDialog>("bb.system", 1, 0, "SystemDialog");
   qmlRegisterType<bb::system::SystemToast>("bb.system", 1, 0, "SystemToast");
@@ -39,10 +40,13 @@ ApplicationUI::ApplicationUI(Application* app)
   connect(m_reader, SIGNAL(metadataRead(QString, QString, QString)), m_library,
           SLOT(onMetadataRead(QString, QString, QString)));
   connect(m_library, SIGNAL(metadataWanted(QStringList)), m_reader, SLOT(readMetadata(QStringList)));
+  // A finished download shows up in Books straight away.
+  connect(m_catalog, SIGNAL(downloadFinished(bool, QString, QString, QString)), m_library, SLOT(rescan()));
 
   QmlDocument* qml = QmlDocument::create("asset:///main.qml").parent(this);
   qml->setContextProperty("library", m_library);
   qml->setContextProperty("reader", m_reader);
+  qml->setContextProperty("catalog", m_catalog);
   // QmlDocument::setContextProperty only takes QObjects; plain values go
   // through the declarative root context.
   qml->documentContext()->setContextProperty("displayWidth", width);
