@@ -20,10 +20,17 @@ sudo apt-get install -y build-essential cmake ninja-build python3 \
 
 ## 2. Clone with submodules
 
+On macOS or another zsh shell, run `setopt interactivecomments` first if you
+paste commands that contain `#` comments.
+
 ```bash
 git clone --recursive https://github.com/vaachak-platform/vaachak-bbos10
 cd vaachak-bbos10
-# or, in an existing clone:
+```
+
+In an existing clone, fetch the submodules instead:
+
+```bash
 git submodule update --init --recursive
 ```
 
@@ -34,9 +41,12 @@ git submodule update --init --recursive
 
 ```bash
 pip install clang-format==21.1.8 && sudo apt-get install -y cppcheck shellcheck
-scripts/check-format.sh          # --fix to apply
-scripts/check-static.sh          # cppcheck on engine/, tools/, app/src/
+scripts/check-format.sh
+scripts/check-static.sh
 ```
+
+`check-format.sh --fix` applies the formatting; `check-static.sh` runs
+cppcheck on `engine/`, `tools/` and `app/src/`.
 
 CI also builds with ASan/UBSan and renders every chapter of the sticky test
 EPUBs, lints scripts, the Dockerfile and workflows, and runs CodeQL.
@@ -57,8 +67,10 @@ delete it after changing layout code.
 
 ## 5. BB10 NDK in Docker
 
+The image is about 10 GB:
+
 ```bash
-docker pull --platform linux/amd64 novelprofessor/bbndk   # ~10 GB
+docker pull --platform linux/amd64 novelprofessor/bbndk
 ```
 
 The image contains NDK 10.3.1 at `/home/admin/bin/bbndk`
@@ -70,8 +82,9 @@ Build and package the app without the IDE:
 
 ```bash
 ./scripts/build-app-in-docker.sh
-# -> build/bar/VaachakLeisure.bar (unsigned)
 ```
+
+The package is written to `build/bar/VaachakLeisure.bar` (unsigned devMode).
 
 Interactive shell (Momentics/Qt Creator need an X server; the command-line
 build does not):
@@ -132,9 +145,12 @@ docker build --platform linux/amd64 -t vaachak/bb10-gcc9 toolchain/
 Then, for every build:
 
 ```bash
-./scripts/build-engine-bb10.sh      # -> app/lib/armle-v7/libvaachak_engine.so
-./scripts/build-app-in-docker.sh    # -> build/bar/VaachakLeisure.bar (devMode)
+./scripts/build-engine-bb10.sh
+./scripts/build-app-in-docker.sh
 ```
+
+The first writes `app/lib/armle-v7/libvaachak_engine.so`; the second packages
+`build/bar/VaachakLeisure.bar` (devMode).
 
 Compatibility shims used only for the device build (`VAACHAK_BB10_COMPAT`):
 

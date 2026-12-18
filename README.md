@@ -37,8 +37,10 @@ mkdir -p /tmp/sd/books && cp third_party/vaachak-sticky/test/epubs/test_kerning_
 
 # App in the BB10 NDK image
 docker pull --platform linux/amd64 novelprofessor/bbndk
-./scripts/build-app-in-docker.sh   # -> build/bar/VaachakLeisure.bar
+./scripts/build-app-in-docker.sh
 ```
+
+The package is written to `build/bar/VaachakLeisure.bar`.
 
 Full setup, including deploying to a device: [docs/toolchain-ubuntu.md](docs/toolchain-ubuntu.md).
 Design: [docs/architecture.md](docs/architecture.md).
