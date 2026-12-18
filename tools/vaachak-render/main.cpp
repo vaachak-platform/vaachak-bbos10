@@ -9,6 +9,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 int main(int argc, char** argv) {
@@ -18,6 +19,15 @@ int main(int argc, char** argv) {
   }
   vaachak_layout layout{720, 1280, 48, 1, 1};  // BlackBerry Leap, portrait
   if (vaachak_engine_init(argv[1], nullptr, &layout) != VAACHAK_OK) return 1;
+  // Reading font: VAACHAK_FONT_DIR/{regular,bold,italic,bolditalic}.ttf under
+  // the storage root, default /fonts.
+  const char* fontDir = std::getenv("VAACHAK_FONT_DIR");
+  const std::string dir = fontDir ? fontDir : "/fonts";
+  const std::string faces[4] = {dir + "/regular.ttf", dir + "/bold.ttf", dir + "/italic.ttf", dir + "/bolditalic.ttf"};
+  if (vaachak_engine_set_font(faces[0].c_str(), faces[1].c_str(), faces[2].c_str(), faces[3].c_str()) != VAACHAK_OK) {
+    std::fprintf(stderr, "no reading font at %s/regular.ttf under the storage root\n", dir.c_str());
+    return 1;
+  }
 
   // Close the book and engine on every return so leak checkers stay quiet.
   struct Session {

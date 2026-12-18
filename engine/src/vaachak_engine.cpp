@@ -13,10 +13,9 @@
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>
 #include <HalDisplay.h>
+#include <HalScalableFont.h>
 #include <HalStorage.h>
 #include <Logging.h>
-#include <builtinFonts/all.h>
-#include <fontIds.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -28,21 +27,23 @@
 
 namespace {
 
-// Built-in Bitter reader faces, as registered by sticky's src/main.cpp.
-EpdFont bitter10Regular(&bitter_10_regular), bitter10Bold(&bitter_10_bold), bitter10Italic(&bitter_10_italic),
-    bitter10BoldItalic(&bitter_10_bolditalic);
-EpdFont bitter12Regular(&bitter_12_regular), bitter12Bold(&bitter_12_bold), bitter12Italic(&bitter_12_italic),
-    bitter12BoldItalic(&bitter_12_bolditalic);
-EpdFont bitter14Regular(&bitter_14_regular), bitter14Bold(&bitter_14_bold), bitter14Italic(&bitter_14_italic),
-    bitter14BoldItalic(&bitter_14_bolditalic);
-EpdFont bitter16Regular(&bitter_16_regular), bitter16Bold(&bitter_16_bold), bitter16Italic(&bitter_16_italic),
-    bitter16BoldItalic(&bitter_16_bolditalic);
-EpdFontFamily bitter10(&bitter10Regular, &bitter10Bold, &bitter10Italic, &bitter10BoldItalic);
-EpdFontFamily bitter12(&bitter12Regular, &bitter12Bold, &bitter12Italic, &bitter12BoldItalic);
-EpdFontFamily bitter14(&bitter14Regular, &bitter14Bold, &bitter14Italic, &bitter14BoldItalic);
-EpdFontFamily bitter16(&bitter16Regular, &bitter16Bold, &bitter16Italic, &bitter16BoldItalic);
+// Pages are drawn at kSupersample x the screen resolution in 1-bit, then each
+// kSupersample x kSupersample block is averaged into one gray pixel. That
+// turns the engine's black/white output into anti-aliased text and smoother
+// pictures on the phone's LCD, with no change to the layout engine itself.
+constexpr int kSupersample = 3;
 
-constexpr int kFontIds[] = {BITTER_10_FONT_ID, BITTER_12_FONT_ID, BITTER_14_FONT_ID, BITTER_16_FONT_ID};
+// Text sizes S/M/L/XL as points for HalScalableFont (which sizes at 150 ppi),
+// chosen so the 3x page shows roughly 21/24/27/30 px body text on screen.
+constexpr uint8_t kPointSizes[] = {30, 35, 39, 43};
+
+// One TTF/OTF family (regular, bold, italic, bold italic) loaded through
+// sticky's HalScalableFont over FreeType. Missing styles fall back to regular.
+struct ScalableFamily {
+  HalScalableFont faces[4];
+  bool loaded[4] = {};
+  uint32_t fingerprint = 0;
+};
 
 struct Engine {
   std::unique_ptr<GfxRenderer> renderer;
@@ -52,19 +53,49 @@ struct Engine {
   bool ready = false;
 };
 
+// Outlives engine re-inits (a layout change re-creates the renderer); only
+// vaachak_engine_set_font replaces it. Deliberately never destroyed at exit:
+// HalScalableFont's static FreeType runtime may already be gone by then.
+ScalableFamily* g_family = nullptr;
+
 Engine* g_engine = nullptr;
 std::string g_cacheDir = "/.crosspoint";
 
+int fontIdFor(uint8_t points) {
+  const uint32_t fp = g_family ? g_family->fingerprint : 0;
+  const int id = static_cast<int>((fp * 31u) ^ (0x56414100u | points));
+  return id ? id : 1;
+}
+
+uint8_t pointsFor(const vaachak_layout& layout) { return kPointSizes[layout.font_size < 4 ? layout.font_size : 1]; }
+
 ReaderRenderSpec makeSpec(const vaachak_layout& layout) {
   ReaderRenderSpec spec;
-  spec.fontId = kFontIds[layout.font_size < 4 ? layout.font_size : 1];
-  spec.viewportWidth = static_cast<uint16_t>(layout.page_width - 2 * layout.margin);
-  spec.viewportHeight = static_cast<uint16_t>(layout.page_height - 2 * layout.margin);
+  spec.fontId = fontIdFor(pointsFor(layout));
+  spec.viewportWidth = static_cast<uint16_t>((layout.page_width - 2 * layout.margin) * kSupersample);
+  spec.viewportHeight = static_cast<uint16_t>((layout.page_height - 2 * layout.margin) * kSupersample);
   spec.hyphenationEnabled = layout.hyphenation != 0;
   // Same range the sticky reader allows (CrossPointSettings::clampedLineHeightPercent).
   const unsigned percent = layout.line_spacing == 0 ? 100U : std::clamp<unsigned>(layout.line_spacing, 70U, 200U);
   spec.lineCompression = static_cast<float>(percent) / 100.0f;
   return spec;
+}
+
+// Registers the current family at every reader size with the renderer.
+bool registerFamily(Engine& engine) {
+  ScalableFamily* family = g_family;
+  if (!family || !family->loaded[0]) return false;
+  for (const uint8_t points : kPointSizes) {
+    const EpdFont* styles[4] = {};
+    for (int i = 0; i < 4; ++i) styles[i] = family->loaded[i] ? family->faces[i].atSize(points) : nullptr;
+    if (!styles[0]) {
+      LOG_ERR("BB10", "Font size %u unavailable", static_cast<unsigned>(points));
+      return false;
+    }
+    const int id = fontIdFor(points);
+    engine.renderer->insertFont(id, EpdFontFamily(styles[0], styles[1], styles[2], styles[3]).withSize(id, points));
+  }
+  return true;
 }
 
 }  // namespace
@@ -82,7 +113,8 @@ const char* vaachak_engine_version(void) { return "0.1.0-spike"; }
 
 int vaachak_engine_init(const char* storage_root, const char* cache_dir, const vaachak_layout* layout) {
   if (!storage_root || !layout || layout->page_width == 0 || layout->page_height == 0) return VAACHAK_ERR_ARG;
-  if (layout->page_width > HalDisplay::DISPLAY_WIDTH || layout->page_height > HalDisplay::DISPLAY_HEIGHT) {
+  if (layout->page_width * kSupersample > HalDisplay::DISPLAY_WIDTH ||
+      layout->page_height * kSupersample > HalDisplay::DISPLAY_HEIGHT) {
     LOG_ERR("BB10", "Page %ux%u exceeds engine maximum", layout->page_width, layout->page_height);
     return VAACHAK_ERR_ARG;
   }
@@ -101,7 +133,7 @@ int vaachak_engine_init(const char* storage_root, const char* cache_dir, const v
 
   // The panel is "landscape native" so logical width == page_width with no
   // rotation; see GfxRenderer::getScreenWidth().
-  display.resize(layout->page_width, layout->page_height);
+  display.resize(layout->page_width * kSupersample, layout->page_height * kSupersample);
   engine->renderer.reset(new (std::nothrow) GfxRenderer(display));
   if (!engine->renderer) {
     delete engine;
@@ -118,10 +150,9 @@ int vaachak_engine_init(const char* storage_root, const char* cache_dir, const v
   }
   engine->fontCache->setFontDecompressor(&engine->decompressor);
   r.setFontCacheManager(engine->fontCache.get());
-  r.insertFont(BITTER_10_FONT_ID, bitter10.withSize(BITTER_10_FONT_ID, 10));
-  r.insertFont(BITTER_12_FONT_ID, bitter12.withSize(BITTER_10_FONT_ID, 12));
-  r.insertFont(BITTER_14_FONT_ID, bitter14.withSize(BITTER_10_FONT_ID, 14));
-  r.insertFont(BITTER_16_FONT_ID, bitter16.withSize(BITTER_10_FONT_ID, 16));
+
+  // A font chosen before a re-init (e.g. a layout change) carries over.
+  if (g_family) registerFamily(*engine);
 
   g_cacheDir = (cache_dir && *cache_dir) ? cache_dir : "/.crosspoint";
   Storage.mkdir(g_cacheDir.c_str());
@@ -133,6 +164,30 @@ int vaachak_engine_init(const char* storage_root, const char* cache_dir, const v
 void vaachak_engine_shutdown(void) {
   delete g_engine;
   g_engine = nullptr;
+}
+
+int vaachak_engine_set_font(const char* regular, const char* bold, const char* italic, const char* bold_italic) {
+  if (!g_engine || !regular || !*regular) return VAACHAK_ERR_ARG;
+  auto family = std::unique_ptr<ScalableFamily>(new (std::nothrow) ScalableFamily());
+  if (!family) return VAACHAK_ERR_NOMEM;
+  const char* paths[4] = {regular, bold, italic, bold_italic};
+  uint32_t fingerprint = 2166136261u;
+  for (int i = 0; i < 4; ++i) {
+    if (!paths[i] || !*paths[i]) continue;
+    family->loaded[i] = family->faces[i].openFile(paths[i], 8 * 1024 * 1024);
+    if (!family->loaded[i]) {
+      LOG_ERR("BB10", "Could not load font %s", paths[i]);
+      if (i == 0) return VAACHAK_ERR_OPEN;
+      continue;
+    }
+    fingerprint = (fingerprint ^ family->faces[i].fingerprint()) * 16777619u;
+  }
+  family->fingerprint = fingerprint;
+  // The renderer points into the old faces: unregister them before freeing.
+  for (const uint8_t points : kPointSizes) g_engine->renderer->removeFont(fontIdFor(points));
+  delete g_family;
+  g_family = family.release();
+  return registerFamily(*g_engine) ? VAACHAK_OK : VAACHAK_ERR_OPEN;
 }
 
 vaachak_book* vaachak_book_open(const char* path, int* error_out) {
@@ -214,16 +269,29 @@ int vaachak_book_render_page(vaachak_book* book, int spine_index, int page_index
   r.clearScreen();
   // imageGrayscale=false: dither images into the 1-bit pass; this display has
   // no e-ink grayscale planes.
-  page->render(r, makeSpec(L).fontId, L.margin, L.margin, true, false);
+  page->render(r, makeSpec(L).fontId, L.margin * kSupersample, L.margin * kSupersample, true, false);
   ImageBlock::setExtractor(nullptr, nullptr, nullptr);
 
-  // Expand the 1-bit framebuffer (MSB first, 1 = white) to 8-bit gray.
+  // Average each kSupersample x kSupersample block of the 1-bit framebuffer
+  // (MSB first, 1 = white) into one 8-bit gray pixel.
   const uint8_t* fb = display.getFrameBuffer();
   const int stride = display.getDisplayWidthBytes();
+  constexpr int kCells = kSupersample * kSupersample;
   for (int y = 0; y < L.page_height; ++y) {
-    const uint8_t* row = fb + static_cast<size_t>(y) * stride;
     uint8_t* out = gray_out + static_cast<size_t>(y) * L.page_width;
-    for (int x = 0; x < L.page_width; ++x) out[x] = (row[x >> 3] & (0x80 >> (x & 7))) ? 255 : 0;
+    const uint8_t* rows[kSupersample];
+    for (int k = 0; k < kSupersample; ++k) rows[k] = fb + static_cast<size_t>(y * kSupersample + k) * stride;
+    for (int x = 0; x < L.page_width; ++x) {
+      int white = 0;
+      const int sx = x * kSupersample;
+      for (int k = 0; k < kSupersample; ++k) {
+        for (int j = 0; j < kSupersample; ++j) {
+          const int px = sx + j;
+          white += (rows[k][px >> 3] >> (7 - (px & 7))) & 1;
+        }
+      }
+      out[x] = static_cast<uint8_t>((white * 255 + kCells / 2) / kCells);
+    }
   }
   return VAACHAK_OK;
 }

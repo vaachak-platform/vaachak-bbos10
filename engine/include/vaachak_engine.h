@@ -57,6 +57,16 @@ typedef struct vaachak_layout {
 VAACHAK_API int vaachak_engine_init(const char* storage_root, const char* cache_dir, const vaachak_layout* layout);
 VAACHAK_API void vaachak_engine_shutdown(void);
 
+/*
+ * Reading font: TTF/OTF files rendered with FreeType. Call after
+ * vaachak_engine_init with no book open; the choice survives later inits.
+ * Pages cannot be laid out until a font is set. bold, italic and
+ * bold_italic may be NULL (missing styles use the regular face). Paths are
+ * logical paths under storage_root, like book paths.
+ */
+VAACHAK_API int vaachak_engine_set_font(const char* regular, const char* bold, const char* italic,
+                                        const char* bold_italic);
+
 /* path is a logical path under storage_root, e.g. "/books/alice.epub". */
 VAACHAK_API vaachak_book* vaachak_book_open(const char* path, int* error_out);
 VAACHAK_API void vaachak_book_close(vaachak_book* book);

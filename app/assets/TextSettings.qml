@@ -18,6 +18,15 @@ Container {
             marginControl.selectedIndex, themeControl.selectedIndex, hyphenToggle.checked);
     }
 
+    DropDown {
+        id: fontPicker
+        title: qsTr("Font")
+        onSelectedIndexChanged: {
+            if (textSettings.ready && selectedIndex >= 0) {
+                reader.setFontFamily(selectedIndex);
+            }
+        }
+    }
     Label {
         text: qsTr("Text size")
         textStyle.base: SystemDefaults.TextStyles.SubtitleText
@@ -89,6 +98,16 @@ Container {
     // Mirrors the reader's settings, e.g. after the other copy changed them.
     function sync() {
         ready = false;
+        var names = reader.fontFamilies;
+        if (fontPicker.count() != names.length) {
+            fontPicker.removeAll();
+            for (var i = 0; i < names.length; ++i) {
+                var option = fontOption.createObject();
+                option.text = names[i];
+                fontPicker.add(option);
+            }
+        }
+        fontPicker.selectedIndex = reader.fontFamily;
         sizeControl.selectedIndex = reader.fontSize;
         spacingControl.selectedIndex = reader.lineSpacing;
         marginControl.selectedIndex = reader.margins;
@@ -103,4 +122,11 @@ Container {
             reader.settingsChanged.connect(textSettings.sync);
         }
     }
+
+    attachedObjects: [
+        ComponentDefinition {
+            id: fontOption
+            Option {}
+        }
+    ]
 }

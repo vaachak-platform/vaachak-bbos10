@@ -167,13 +167,24 @@ endif()
 set(DECODER_SOURCES ${JPEGDEC_DIR}/src/JPEGDEC.cpp ${VAACHAK_PNGDEC_DIR}/src/PNGdec.cpp)
 file(GLOB PNGDEC_ZLIB ${VAACHAK_PNGDEC_DIR}/src/*.c)
 list(APPEND DECODER_SOURCES ${PNGDEC_ZLIB})
-# PNGdec's zlib copies 4 bytes at a time through unaligned pointers, but only
-# on 64-bit hosts (its ALLOWS_UNALIGNED test); the 32-bit ARM device build
-# takes the byte-by-byte path. Keep the host sanitizer build from failing on
-# that deliberate, host-only shortcut.
+# PNGdec's zlib and JPEGDEC read and write through unaligned pointers, but
+# only on 64-bit hosts (their ALLOWS_UNALIGNED tests); the 32-bit ARM device
+# build takes the byte-by-byte paths. Keep the host sanitizer build from
+# failing on that deliberate, host-only shortcut.
 if(CMAKE_C_FLAGS MATCHES "sanitize")
   set_source_files_properties(${PNGDEC_ZLIB} PROPERTIES COMPILE_OPTIONS "-fno-sanitize=alignment")
+  # JPEGDEC's Huffman table builder also tests (cc >> (bits - 5)) for code
+  # lengths under 5, a negative shift whose result it never uses there.
+  set_source_files_properties(${JPEGDEC_DIR}/src/JPEGDEC.cpp PROPERTIES COMPILE_OPTIONS
+                              "-fno-sanitize=alignment,shift")
 endif()
+
+# Scalable TTF/OTF fonts: sticky's HalScalableFont adapter over the SDK's
+# FreeType engine (FreeInkFont, with its vendored FreeType). The BB10 app
+# points it at the phone's own fonts, such as Slate Pro.
+set(FREEINKFONT ${SDK}/libs/font/FreeInkFont)
+file(GLOB FONT_SOURCES ${FREEINKFONT}/src/*.c ${FREEINKFONT}/src/*.cpp ${FREEINKFONT}/src/freetype/*.c)
+list(APPEND FONT_SOURCES ${STICKY}/lib/ScalableFont/HalScalableFont.cpp)
 
 # POSIX shims from crossink-simulator: storage, ESP/Serial globals, decoders.
 set(SIM_SOURCES
@@ -189,7 +200,7 @@ endif()
 add_library(vaachak_engine ${_engine_kind}
   ${ENGINE_SOURCES} ${EXPAT_SOURCES} ${MINIZ_SOURCES} ${UZLIB_SOURCES}
   ${SIM_SOURCES} ${DECODER_SOURCES} ${I18N_OUT}
-  ${CP_SOURCES}
+  ${CP_SOURCES} ${FONT_SOURCES}
   src/port_globals.cpp
   src/gif_unsupported.cpp
   src/vaachak_engine.cpp)
@@ -231,7 +242,15 @@ foreach(dir ${SDK_LIB_DIRS})
   endforeach()
 endforeach()
 
+target_include_directories(vaachak_engine PRIVATE ${STICKY}/lib/ScalableFont
+  ${FREEINKFONT}/third_party/freetype/include ${FREEINKFONT}/third_party/stb)
 target_compile_definitions(vaachak_engine PRIVATE
+  CROSSINK_SCALABLE_FONTS=1
+  # FreeType modules, as in sticky's platformio.ini (hinting, 1-bit coverage, CFF/OTF).
+  FREEINK_FONT_ENABLE_AUTOHINT=1
+  FREEINK_FONT_ENABLE_NATIVE_HINTING=1
+  FREEINK_FONT_ENABLE_MONOCHROME=1
+  FREEINK_FONT_ENABLE_CFF=1
   SIMULATOR=1
   VAACHAK_BB10=1
   CROSSINK_APP_CAP_TOUCH=1

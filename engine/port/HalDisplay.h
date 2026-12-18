@@ -16,8 +16,8 @@ class HalDisplay {
  public:
   // Compile-time maxima some shared code still references. Real layout code
   // must use getDisplayWidth()/getDisplayHeight().
-  static constexpr uint16_t DISPLAY_WIDTH = 1440;
-  static constexpr uint16_t DISPLAY_HEIGHT = 1440;
+  static constexpr uint16_t DISPLAY_WIDTH = 4320;  // 1440 px screens drawn at 3x
+  static constexpr uint16_t DISPLAY_HEIGHT = 4320;
   static constexpr uint16_t DISPLAY_WIDTH_BYTES = DISPLAY_WIDTH / 8;
   static constexpr uint32_t BUFFER_SIZE = DISPLAY_WIDTH_BYTES * DISPLAY_HEIGHT;
 

@@ -34,6 +34,10 @@ class BookReader : public QObject {
   Q_PROPERTY(int margins READ margins NOTIFY settingsChanged)
   Q_PROPERTY(int theme READ theme NOTIFY settingsChanged)
   Q_PROPERTY(bool hyphenation READ hyphenation NOTIFY settingsChanged)
+  // Reading fonts: the phone's own (Slate Pro, Georgia, ...) plus any TTF/OTF
+  // files in documents/Fonts. fontFamily indexes fontFamilies.
+  Q_PROPERTY(QStringList fontFamilies READ fontFamilies NOTIFY settingsChanged)
+  Q_PROPERTY(int fontFamily READ fontFamily NOTIFY settingsChanged)
   Q_PROPERTY(QString paperColor READ paperColor NOTIFY settingsChanged)
   Q_PROPERTY(QString inkColor READ inkColor NOTIFY settingsChanged)
 
@@ -60,6 +64,8 @@ class BookReader : public QObject {
   int margins() const { return m_margins; }
   int theme() const { return m_theme; }
   bool hyphenation() const { return m_hyphenation; }
+  QStringList fontFamilies() const;
+  int fontFamily() const;
   QString paperColor() const;
   QString inkColor() const;
 
@@ -78,6 +84,7 @@ class BookReader : public QObject {
   // fontSize 0-3, lineSpacing/margins 0-2 (tight/normal/loose,
   // narrow/medium/wide), theme 0-2 (paper/sepia/night).
   Q_INVOKABLE void applySettings(int fontSize, int lineSpacing, int margins, int theme, bool hyphenation);
+  Q_INVOKABLE void setFontFamily(int index);
   // Reads title and author of each EPUB in the background; emits metadataRead.
   Q_INVOKABLE void readMetadata(const QStringList& paths);
 
@@ -113,6 +120,9 @@ class BookReader : public QObject {
   void setStatus(const QString& status, bool busy);
   void saveProgress();
   bool initEngine();
+  bool applyFont();
+  void relayout();
+  void scanFonts();
   void loadBookInfo();
   float pageFraction() const;
 
@@ -137,6 +147,10 @@ class BookReader : public QObject {
   int m_margins;
   int m_theme;
   bool m_hyphenation;
+  QString m_fontName;
+  // One entry per family: name, then regular/bold/italic/bold-italic paths
+  // (empty when a style is missing).
+  QList<QStringList> m_fonts;
   QVariant m_image;
   QByteArray m_lastGray;  // last rendered page, to recolour on a theme change
   QVariantList m_toc;

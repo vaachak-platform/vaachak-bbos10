@@ -91,6 +91,10 @@ jobs:
           cmake --build build
       - name: Render a page from a sticky test EPUB
         run: |
+          mkdir -p sd/fonts
+          for style in regular bold italic bolditalic; do
+            cp "third_party/vaachak-sticky/lib/EpdFont/scalableFonts/bitter_$style.ttf" "sd/fonts/$style.ttf"
+          done
           mkdir -p sd/books
           cp third_party/vaachak-sticky/test/epubs/test_kerning_ligature.epub sd/books/
           ./build/tools/vaachak-render/vaachak-render "$PWD/sd" /books/test_kerning_ligature.epub 2 0 page.pgm
@@ -124,6 +128,10 @@ jobs:
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: |
           set -euo pipefail
+          mkdir -p sd/fonts
+          for style in regular bold italic bolditalic; do
+            cp "third_party/vaachak-sticky/lib/EpdFont/scalableFonts/bitter_$style.ttf" "sd/fonts/$style.ttf"
+          done
           mkdir -p sd/books
           cp third_party/vaachak-sticky/test/epubs/*.epub sd/books/
           for book in sd/books/*.epub; do

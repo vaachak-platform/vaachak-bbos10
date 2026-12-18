@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QMutexLocker>
 #include <QSettings>
 #include <QtConcurrentRun>
@@ -158,6 +159,8 @@ BookReader::BookReader(QObject* parent)
   m_margins = clampIndex(settings.value("reader/margins", 1).toInt(), 2);
   m_theme = clampIndex(settings.value("reader/theme", 0).toInt(), 2);
   m_hyphenation = settings.value("reader/hyphenation", true).toBool();
+  m_fontName = settings.value("reader/fontFamily", QLatin1String("Slate Pro")).toString();
+  scanFonts();
   connect(m_watcher, SIGNAL(finished()), this, SLOT(onJobFinished()));
   connect(m_metadataWatcher, SIGNAL(finished()), this, SLOT(onMetadataFinished()));
 }
@@ -188,8 +191,116 @@ bool BookReader::initEngine() {
   layout.line_spacing = kLineSpacing[m_lineSpacing];
   const QByteArray cacheUtf8 = cache.toUtf8();
   QMutexLocker lock(&engineMutex());
-  m_engineReady = vaachak_engine_init("/", cacheUtf8.constData(), &layout) == VAACHAK_OK;
+  m_engineReady = vaachak_engine_init("/", cacheUtf8.constData(), &layout) == VAACHAK_OK && applyFont();
   return m_engineReady;
+}
+
+namespace {
+
+const char kSystemFonts[] = "/usr/fonts/font_repository/";
+const char kUserFonts[] = "/accounts/1000/shared/documents/Fonts";
+
+// BB10's own font files: family name, then regular, bold, italic, bold italic.
+const char* const kSystemFamilies[][5] = {
+    {"Slate Pro", "monotype/SlatePro.ttf", "monotype/SlatePro-Bold.ttf", "monotype/SlatePro-Italic.ttf",
+     "monotype/SlatePro-BoldItalic.ttf"},
+    {"Georgia", "monotype/georgia.ttf", "monotype/georgiab.ttf", "monotype/georgiai.ttf", "monotype/georgiaz.ttf"},
+    {"DejaVu Serif", "dejavu/DejaVuSerif.ttf", "dejavu/DejaVuSerif-Bold.ttf", "dejavu/DejaVuSerif-Italic.ttf",
+     "dejavu/DejaVuSerif-BoldItalic.ttf"},
+    {"DejaVu Sans", "dejavu/DejaVuSans.ttf", "dejavu/DejaVuSans-Bold.ttf", "dejavu/DejaVuSans-Oblique.ttf",
+     "dejavu/DejaVuSans-BoldOblique.ttf"},
+    {"Arial", "monotype/arial.ttf", "monotype/arialbd.ttf", "monotype/ariali.ttf", "monotype/arialbi.ttf"},
+};
+
+// "Literata-BoldItalic" -> style 3, base "Literata".
+int styleOf(QString& base) {
+  static const char* const kSuffixes[][2] = {{"-BoldItalic", "3"}, {"-BoldOblique", "3"}, {"-Bold", "1"},
+                                             {"-Italic", "2"},     {"-Oblique", "2"},     {"-Regular", "0"}};
+  for (unsigned i = 0; i < sizeof(kSuffixes) / sizeof(kSuffixes[0]); ++i) {
+    if (base.endsWith(QLatin1String(kSuffixes[i][0]), Qt::CaseInsensitive)) {
+      base.chop(static_cast<int>(qstrlen(kSuffixes[i][0])));
+      return kSuffixes[i][1][0] - '0';
+    }
+  }
+  return 0;
+}
+
+}  // namespace
+
+void BookReader::scanFonts() {
+  m_fonts.clear();
+  for (unsigned i = 0; i < sizeof(kSystemFamilies) / sizeof(kSystemFamilies[0]); ++i) {
+    const QString regular = QLatin1String(kSystemFonts) + QLatin1String(kSystemFamilies[i][1]);
+    if (!QFile::exists(regular)) continue;
+    QStringList entry;
+    entry << QLatin1String(kSystemFamilies[i][0]);
+    for (int style = 1; style <= 4; ++style) {
+      const QString path = QLatin1String(kSystemFonts) + QLatin1String(kSystemFamilies[i][style]);
+      entry << (QFile::exists(path) ? path : QString());
+    }
+    m_fonts << entry;
+  }
+  // Your own fonts: documents/Fonts/Name-Regular.ttf, Name-Bold.ttf, ...
+  const QStringList files =
+      QDir(QLatin1String(kUserFonts)).entryList(QStringList() << "*.ttf" << "*.otf" << "*.TTF" << "*.OTF", QDir::Files);
+  for (int i = 0; i < files.size(); ++i) {
+    QString base = QFileInfo(files.at(i)).completeBaseName();
+    const int style = styleOf(base);
+    int found = -1;
+    for (int f = 0; f < m_fonts.size(); ++f) {
+      if (m_fonts.at(f).at(0) == base) found = f;
+    }
+    if (found < 0) {
+      m_fonts << (QStringList() << base << QString() << QString() << QString() << QString());
+      found = m_fonts.size() - 1;
+    }
+    m_fonts[found][1 + style] = QLatin1String(kUserFonts) + '/' + files.at(i);
+  }
+  // A family needs a regular face; borrow another style when only that exists.
+  for (int f = m_fonts.size() - 1; f >= 0; --f) {
+    QStringList& entry = m_fonts[f];
+    for (int style = 2; entry.at(1).isEmpty() && style <= 4; ++style) entry[1] = entry.at(style);
+    if (entry.at(1).isEmpty()) m_fonts.removeAt(f);
+  }
+}
+
+QStringList BookReader::fontFamilies() const {
+  QStringList names;
+  for (int i = 0; i < m_fonts.size(); ++i) names << m_fonts.at(i).at(0);
+  return names;
+}
+
+int BookReader::fontFamily() const {
+  for (int i = 0; i < m_fonts.size(); ++i) {
+    if (m_fonts.at(i).at(0) == m_fontName) return i;
+  }
+  return 0;
+}
+
+// Loads the chosen family, falling back through the others. Caller holds
+// engineMutex() and has just initialised the engine.
+bool BookReader::applyFont() {
+  const int chosen = fontFamily();
+  for (int n = 0; n < m_fonts.size(); ++n) {
+    const QStringList& entry = m_fonts.at((chosen + n) % m_fonts.size());
+    QByteArray paths[4];
+    for (int i = 0; i < 4; ++i) paths[i] = entry.at(1 + i).toUtf8();
+    if (vaachak_engine_set_font(paths[0].constData(), paths[1].isEmpty() ? 0 : paths[1].constData(),
+                                paths[2].isEmpty() ? 0 : paths[2].constData(),
+                                paths[3].isEmpty() ? 0 : paths[3].constData()) == VAACHAK_OK) {
+      return true;
+    }
+  }
+  std::fprintf(stderr, "[ERR] [APP] No usable reading font found\n");
+  return false;
+}
+
+void BookReader::setFontFamily(int index) {
+  if (index < 0 || index >= m_fonts.size() || m_fonts.at(index).at(0) == m_fontName) return;
+  m_fontName = m_fonts.at(index).at(0);
+  QSettings().setValue("reader/fontFamily", m_fontName);
+  emit settingsChanged();
+  relayout();
 }
 
 QString BookReader::chapterTitle() const {
@@ -484,9 +595,9 @@ void BookReader::applySettings(int fontSize, int lineSpacing, int margins, int t
   lineSpacing = clampIndex(lineSpacing, 2);
   margins = clampIndex(margins, 2);
   theme = clampIndex(theme, 2);
-  const bool relayout =
+  const bool needsLayout =
       fontSize != m_fontSize || lineSpacing != m_lineSpacing || margins != m_margins || hyphenation != m_hyphenation;
-  if (!relayout && theme == m_theme) return;
+  if (!needsLayout && theme == m_theme) return;
   m_fontSize = fontSize;
   m_lineSpacing = lineSpacing;
   m_margins = margins;
@@ -500,7 +611,7 @@ void BookReader::applySettings(int fontSize, int lineSpacing, int margins, int t
   settings.setValue("reader/hyphenation", m_hyphenation);
   emit settingsChanged();
 
-  if (!relayout) {
+  if (!needsLayout) {
     // Theme only: recolour the page on screen, no new layout needed.
     if (!m_lastGray.isEmpty()) {
       m_image = toImage(m_lastGray, m_width, m_height, m_theme);
@@ -508,7 +619,11 @@ void BookReader::applySettings(int fontSize, int lineSpacing, int margins, int t
     }
     return;
   }
-  // New layout: reopen the book at the same place under the new settings.
+  relayout();
+}
+
+// New layout: reopen the book at the same place under the new settings.
+void BookReader::relayout() {
   m_watcher->waitForFinished();
   m_metadataWatcher->waitForFinished();
   const QString path = m_path;
