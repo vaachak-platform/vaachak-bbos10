@@ -209,7 +209,11 @@ target_compile_definitions(vaachak_engine PRIVATE
   ARDUINOJSON_ENABLE_ARDUINO_STRING=1
   USE_UTF8_LONG_NAMES=1
   DESTRUCTOR_CLOSES_FILE=1
-  LOG_LEVEL=2
+  # Engine errors and info go to stderr, which the app sends to
+  # documents/vaachak-leisure-log.txt. Without ENABLE_SERIAL_LOG every
+  # LOG_* call compiles to nothing. Level 1 = errors + info (no debug noise).
+  ENABLE_SERIAL_LOG=1
+  LOG_LEVEL=1
   CROSSPOINT_SIM_USE_NATIVE_DECODERS=1
   memcpy_P=memcpy)
 target_compile_options(vaachak_engine PRIVATE
