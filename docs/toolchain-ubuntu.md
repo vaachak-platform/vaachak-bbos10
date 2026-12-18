@@ -30,7 +30,18 @@ git submodule update --init --recursive
 `third_party/vaachak-sticky` is pinned to a commit of the sticky firmware; its
 `freeink-sdk` submodule comes along with `--recursive`.
 
-## 3. Engine: host build and smoke test
+## 3. Checks that CI runs
+
+```bash
+pip install clang-format==21.1.8 && sudo apt-get install -y cppcheck shellcheck
+scripts/check-format.sh          # --fix to apply
+scripts/check-static.sh          # cppcheck on engine/, tools/, app/src/
+```
+
+CI also builds with ASan/UBSan and renders every chapter of the sticky test
+EPUBs, lints scripts, the Dockerfile and workflows, and runs CodeQL.
+
+## 4. Engine: host build and smoke test
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
@@ -44,7 +55,7 @@ cp third_party/vaachak-sticky/test/epubs/test_kerning_ligature.epub /tmp/sd/book
 image viewer (`eog page.pgm`). The layout cache lands in `/tmp/sd/.crosspoint/`;
 delete it after changing layout code.
 
-## 4. BB10 NDK in Docker
+## 5. BB10 NDK in Docker
 
 ```bash
 docker pull --platform linux/amd64 novelprofessor/bbndk   # ~10 GB
@@ -72,7 +83,7 @@ source ~/bin/bbndk/bbndk-env_10_3_1_995.sh
 cd ~/vaachak/app && make Device-Release
 ```
 
-## 5. Getting it onto the Leap
+## 6. Getting it onto the Leap
 
 This is the riskiest step and should be proven first (Phase 0):
 
@@ -82,8 +93,8 @@ This is the riskiest step and should be proven first (Phase 0):
    needed. `scripts/build-app-in-docker.sh` packages with `-devMode`, which
    rooted devices accept unsigned. A plain (non-devMode) unsigned package is
    rejected with `failure 881 required signatures missing (RDK, AUTHOR)`.
-   To sign with your own keystore instead, package without `-devMode` and run
-   `blackberry-signer -keystore <author.p12> -storepass <pw> VaachakLeisure.bar`.
+   To sign with your own keystore instead, see
+   [RELEASE_SIGNING.md](RELEASE_SIGNING.md) (`scripts/sign-bar.sh`).
 3. Installing a `.bar` on a stock (non-rooted) device needs a **debug token** signed
    by BlackBerry's signing servers, which were shut down. Options, in order:
    - An existing debug token / signing keys you already have.
@@ -101,7 +112,7 @@ blackberry-deploy -installApp -device 169.254.0.1 -password <devmode-password> \
 If no deploy path works on the Leap, stop and reconsider before investing in
 Phases 2+.
 
-## 6. Engine for the device
+## 7. Engine for the device
 
 The NDK's GCC 4.8 cannot build the C++20 engine, so it is cross-compiled with
 GCC 9.3 for `arm-blackberry-qnx8eabi`, built from source using the

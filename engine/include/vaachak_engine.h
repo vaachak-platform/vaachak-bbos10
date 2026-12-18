@@ -39,11 +39,11 @@ enum {
 };
 
 typedef struct vaachak_layout {
-  uint16_t page_width;   /* pixels, e.g. 720 on the Leap in portrait */
-  uint16_t page_height;  /* pixels, e.g. 1280 */
-  uint16_t margin;       /* pixels on each side */
-  uint8_t font_size;     /* 0=small, 1=medium, 2=large, 3=x-large */
-  uint8_t hyphenation;   /* 0 or 1 */
+  uint16_t page_width;  /* pixels, e.g. 720 on the Leap in portrait */
+  uint16_t page_height; /* pixels, e.g. 1280 */
+  uint16_t margin;      /* pixels on each side */
+  uint8_t font_size;    /* 0=small, 1=medium, 2=large, 3=x-large */
+  uint8_t hyphenation;  /* 0 or 1 */
 } vaachak_layout;
 
 /*
@@ -74,7 +74,7 @@ VAACHAK_API int vaachak_book_page_count(vaachak_book* book, int spine_index);
  * QImage(buf, w, h, w, QImage::Format_Indexed8) with a gray color table.
  */
 VAACHAK_API int vaachak_book_render_page(vaachak_book* book, int spine_index, int page_index, uint8_t* gray_out,
-                             size_t gray_out_size);
+                                         size_t gray_out_size);
 
 VAACHAK_API const char* vaachak_engine_version(void);
 

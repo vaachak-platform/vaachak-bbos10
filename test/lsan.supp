@@ -1,0 +1,7 @@
+# LeakSanitizer suppressions for the sanitizer CI job. Keep this list short and
+# explain each entry.
+#
+# GfxRenderer (vaachak-sticky) creates its render mutex through the simulator's
+# FreeRTOS shim and never deletes it: on the device the renderer lives for the
+# whole firmware run. One 56-byte allocation per process, not a growing leak.
+leak:xSemaphoreCreateMutex

@@ -2,12 +2,12 @@
 // and GfxRenderer behind the plain-C surface in vaachak_engine.h.
 #include "vaachak_engine.h"
 
+#include <EpdFont.h>
+#include <EpdFontFamily.h>
 #include <Epub.h>
 #include <Epub/Page.h>
 #include <Epub/ReaderRenderSpec.h>
 #include <Epub/Section.h>
-#include <EpdFont.h>
-#include <EpdFontFamily.h>
 #include <FontCacheManager.h>
 #include <FontDecompressor.h>
 #include <GfxRenderer.h>

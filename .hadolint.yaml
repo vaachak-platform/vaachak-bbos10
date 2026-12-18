@@ -1,0 +1,7 @@
+ignored:
+  # The BB10 NDK image exists for linux/amd64 only; the platform must be explicit
+  # so builds on Apple silicon and arm64 runners still work.
+  - DL3029
+  # The base is Ubuntu 16.04, whose archive is frozen: package versions cannot
+  # change, and the base image itself is pinned by digest.
+  - DL3008
