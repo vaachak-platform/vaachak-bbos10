@@ -44,8 +44,10 @@ that runs.
   - Catalogs: Project Gutenberg, Standard Ebooks, ManyBooks, Wikisource in
     12 Indian languages (each language lists its most read works, then the
     rest A to Z, with search), and personal OPDS catalogs.
-  - Settings shows a sample page in the chosen font, size, spacing, margins
-    and theme.
+  - Reader settings as in the Android app, in the book and in Settings: a
+    live preview, Display (page colour, font, eleven text sizes) and Layout
+    (alignment, line height, letter and word spacing, margins, paragraph
+    gap and indent, hyphenation, reset), plus the book's own styles on/off.
 - [ ] Library index in SQLite (today: QSettings, fine for hundreds of books).
 - [ ] Collections.
 

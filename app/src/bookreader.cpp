@@ -23,9 +23,14 @@ namespace {
 // Paper and ink per theme (0 paper, 1 sepia, 2 night), as in the approved design.
 const unsigned kPaper[3] = {0xF6F1E7, 0xEFE3C8, 0x000000};
 const unsigned kInk[3] = {0x1F1B16, 0x3B2E1E, 0xC9C4BA};
-// Layout choices behind the Text and theme panel.
-const uint16_t kMargins[3] = {24, 40, 64};       // narrow, medium, wide (px)
-const uint8_t kLineSpacing[3] = {90, 100, 115};  // tight, normal, loose (%)
+// Reader settings. Text sizes match the engine's (vaachak_engine.cpp); the
+// 0.4 settings stored size, spacing and margins as steps, read once by
+// loadStyle() below.
+const int kFontPoints[] = {22, 24, 26, 28, 30, 33, 35, 37, 39, 41, 43};
+const int kFontPointCount = sizeof(kFontPoints) / sizeof(kFontPoints[0]);
+const int kLegacyFontPoints[4] = {30, 35, 39, 43};
+const int kLegacyMargins[3] = {24, 40, 64};
+const int kLegacyLineHeights[3] = {90, 100, 115};
 // Rough reading speed for "time left": EPUB text bytes include markup, so
 // this is deliberately higher than plain-text characters per minute.
 const double kBytesPerMinute = 2500.0;
@@ -236,7 +241,17 @@ QVariant toImage(const QByteArray& gray, int width, int height, int theme) {
 }
 
 // Rows of the sample page the preview shows: the top part, at full size.
-int previewHeight(int pageHeight) { return pageHeight * 2 / 5; }
+int previewHeight(int pageHeight) { return pageHeight / 3; }
+
+int clampValue(int v, int low, int high) { return v < low ? low : (v > high ? high : v); }
+
+int nearestFontPoints(int points) {
+  int best = kFontPoints[0];
+  for (int i = 1; i < kFontPointCount; ++i) {
+    if (qAbs(kFontPoints[i] - points) < qAbs(best - points)) best = kFontPoints[i];
+  }
+  return best;
+}
 
 QString colorName(unsigned rgb) { return QString("#%1").arg(rgb, 6, 16, QLatin1Char('0')); }
 
@@ -270,11 +285,29 @@ BookReader::BookReader(QObject* parent)
       m_previewWanted(false),
       m_previewPending(false) {
   QSettings settings;
-  m_fontSize = clampIndex(settings.value("reader/fontSize", 2).toInt(), 3);
-  m_lineSpacing = clampIndex(settings.value("reader/lineSpacing", 1).toInt(), 2);
-  m_margins = clampIndex(settings.value("reader/margins", 1).toInt(), 2);
-  m_theme = clampIndex(settings.value("reader/theme", 0).toInt(), 2);
-  m_hyphenation = settings.value("reader/hyphenation", true).toBool();
+  // Version 0.4 kept size, spacing and margins as steps; carry them over.
+  Style d = defaultStyle();
+  if (settings.contains("reader/fontSize")) {
+    d.fontPoints = kLegacyFontPoints[clampIndex(settings.value("reader/fontSize").toInt(), 3)];
+  }
+  if (settings.contains("reader/lineSpacing")) {
+    d.lineHeight = kLegacyLineHeights[clampIndex(settings.value("reader/lineSpacing").toInt(), 2)];
+  }
+  if (settings.contains("reader/margins")) {
+    d.margin = kLegacyMargins[clampIndex(settings.value("reader/margins").toInt(), 2)];
+  }
+  m_style.fontPoints = nearestFontPoints(settings.value("reader/fontPoints", d.fontPoints).toInt());
+  m_style.lineHeight = clampValue(settings.value("reader/lineHeight", d.lineHeight).toInt(), 80, 200);
+  m_style.margin = clampValue(settings.value("reader/marginPx", d.margin).toInt(), 8, 96);
+  m_style.theme = clampIndex(settings.value("reader/theme", d.theme).toInt(), 2);
+  m_style.hyphenation = settings.value("reader/hyphenation", d.hyphenation).toBool();
+  m_style.textAlign = settings.value("reader/textAlign", d.textAlign).toInt();
+  if (m_style.textAlign != 0 && m_style.textAlign != 1 && m_style.textAlign != 4) m_style.textAlign = 0;
+  m_style.paragraphGap = settings.value("reader/paragraphGap", d.paragraphGap).toBool();
+  m_style.indent = settings.value("reader/indent", d.indent).toBool();
+  m_style.wordSpacing = clampValue(settings.value("reader/wordSpacing", d.wordSpacing).toInt(), -2, 4);
+  m_style.letterSpacing = clampValue(settings.value("reader/letterSpacing", d.letterSpacing).toInt(), -2, 5);
+  m_style.bookStyles = settings.value("reader/bookStyles", d.bookStyles).toBool();
   m_fontName = settings.value("reader/fontFamily", QLatin1String("Slate Pro")).toString();
   m_webMode = false;
   m_webStart = 0.0;
@@ -308,10 +341,17 @@ bool BookReader::initEngine() {
   vaachak_layout layout;
   layout.page_width = static_cast<uint16_t>(m_width);
   layout.page_height = static_cast<uint16_t>(m_height);
-  layout.margin = kMargins[m_margins];
-  layout.font_size = static_cast<uint8_t>(m_fontSize);
-  layout.hyphenation = m_hyphenation ? 1 : 0;
-  layout.line_spacing = kLineSpacing[m_lineSpacing];
+  layout.margin = static_cast<uint16_t>(m_style.margin);
+  layout.font_size = 1;
+  layout.font_points = static_cast<uint8_t>(m_style.fontPoints);
+  layout.hyphenation = m_style.hyphenation ? 1 : 0;
+  layout.line_spacing = static_cast<uint8_t>(m_style.lineHeight);
+  layout.text_align = static_cast<uint8_t>(m_style.textAlign);
+  layout.paragraph_spacing = m_style.paragraphGap ? 1 : 0;
+  layout.paragraph_indent = m_style.indent ? 1 : 0;
+  layout.word_spacing = static_cast<int8_t>(m_style.wordSpacing);
+  layout.letter_spacing = static_cast<int8_t>(m_style.letterSpacing);
+  layout.plain_style = m_style.bookStyles ? 0 : 1;
   const QByteArray cacheUtf8 = cache.toUtf8();
   QMutexLocker lock(&engineMutex());
   m_engineReady = vaachak_engine_init("/", cacheUtf8.constData(), &layout) == VAACHAK_OK && applyFont();
@@ -447,8 +487,8 @@ QString BookReader::progressLabel() const {
   return tr("%1% of book · about %2 h %3 min left").arg(percent).arg(minutes / 60).arg(minutes % 60);
 }
 
-QString BookReader::paperColor() const { return colorName(kPaper[m_theme]); }
-QString BookReader::inkColor() const { return colorName(kInk[m_theme]); }
+QString BookReader::paperColor() const { return colorName(kPaper[m_style.theme]); }
+QString BookReader::inkColor() const { return colorName(kInk[m_style.theme]); }
 
 float BookReader::pageFraction() const {
   return m_pageCount > 0 ? static_cast<float>(m_page) / static_cast<float>(m_pageCount) : 0.0f;
@@ -646,7 +686,7 @@ void BookReader::onJobFinished() {
     m_tocIndex = vaachak_book_toc_index_for_spine(m_book, m_spine);
   }
   m_lastGray = job.gray;
-  m_image = toImage(job.gray, m_width, m_height, m_theme);
+  m_image = toImage(job.gray, m_width, m_height, m_style.theme);
   setStatus(QString(), false);
   emit pageChanged();
   emit bookmarksChanged();
@@ -698,7 +738,6 @@ void BookReader::webChangeChapter(int direction) {
 // page engine uses), size, spacing, margins and theme colours. QML adds the
 // column layout around it.
 QString BookReader::webStyle() const {
-  static const int kFontPx[4] = {21, 24, 27, 30};  // screen pixels, as in the page engine
   QString css;
   const int family = fontFamily();
   if (family >= 0 && family < m_fonts.size()) {
@@ -715,10 +754,19 @@ QString BookReader::webStyle() const {
   // script divides by window.devicePixelRatio.
   QString fontFace = css;
   fontFace.replace('\\', QLatin1String("\\\\")).replace('"', QLatin1String("\\\""));
-  css = QString("{\"fontFace\":\"%1\",\"fontPx\":%2,\"marginPx\":%3,\"line\":%4,\"paper\":\"%5\",\"ink\":\"%6\"}")
+  // Screen pixels as the page engine draws them: about 0.7 px per point;
+  // a word-spacing step is about 3 px, a letter-spacing step a quarter pixel.
+  static const char* const kAlign[5] = {"justify", "left", "center", "right", ""};
+  css = QString(
+            "{\"fontFace\":\"%1\",\"fontPx\":%2,\"marginPx\":%3,\"line\":%4,\"paper\":\"%5\",\"ink\":\"%6\","
+            "\"align\":\"%7\",\"gap\":%8,\"indent\":%9,")
             // One multi-argument arg(): a "%20" in a font URL must not be read as a placeholder.
-            .arg(fontFace, QString::number(kFontPx[m_fontSize]), QString::number(kMargins[m_margins]),
-                 QString::number(1.4 * kLineSpacing[m_lineSpacing] / 100.0), paperColor(), inkColor());
+            .arg(fontFace, QString::number(qRound(m_style.fontPoints * 0.7)), QString::number(m_style.margin),
+                 QString::number(1.4 * m_style.lineHeight / 100.0), paperColor(), inkColor(),
+                 QLatin1String(kAlign[clampIndex(m_style.textAlign, 4)]),
+                 QLatin1String(m_style.paragraphGap ? "1" : "0"), QLatin1String(m_style.indent ? "1" : "0")) +
+        QString("\"wordPx\":%1,\"letterPx\":%2}")
+            .arg(QString::number(m_style.wordSpacing * 3), QString::number(m_style.letterSpacing * 0.25));
   return css;
 }
 
@@ -815,35 +863,113 @@ void BookReader::removeBookmark(int index) {
   emit bookmarksChanged();
 }
 
-void BookReader::applySettings(int fontSize, int lineSpacing, int margins, int theme, bool hyphenation) {
-  fontSize = clampIndex(fontSize, 3);
-  lineSpacing = clampIndex(lineSpacing, 2);
-  margins = clampIndex(margins, 2);
-  theme = clampIndex(theme, 2);
-  const bool needsLayout =
-      fontSize != m_fontSize || lineSpacing != m_lineSpacing || margins != m_margins || hyphenation != m_hyphenation;
-  if (!needsLayout && theme == m_theme) return;
-  m_fontSize = fontSize;
-  m_lineSpacing = lineSpacing;
-  m_margins = margins;
-  m_theme = theme;
-  m_hyphenation = hyphenation;
+BookReader::Style BookReader::defaultStyle() {
+  Style d;
+  d.fontPoints = 39;
+  d.lineHeight = 100;
+  d.margin = 40;
+  d.theme = 0;
+  d.hyphenation = true;
+  d.textAlign = 0;
+  d.paragraphGap = false;
+  d.indent = false;
+  d.wordSpacing = 0;
+  d.letterSpacing = 0;
+  d.bookStyles = true;
+  return d;
+}
+
+QVariantMap BookReader::style() const {
+  QVariantMap m;
+  m.insert("fontPoints", m_style.fontPoints);
+  m.insert("lineHeight", m_style.lineHeight);
+  m.insert("margin", m_style.margin);
+  m.insert("theme", m_style.theme);
+  m.insert("hyphenation", m_style.hyphenation);
+  m.insert("textAlign", m_style.textAlign);
+  m.insert("paragraphGap", m_style.paragraphGap);
+  m.insert("indent", m_style.indent);
+  m.insert("wordSpacing", m_style.wordSpacing);
+  m.insert("letterSpacing", m_style.letterSpacing);
+  m.insert("bookStyles", m_style.bookStyles);
+  return m;
+}
+
+QVariantList BookReader::fontSizes() const {
+  QVariantList list;
+  for (int i = 0; i < kFontPointCount; ++i) list << kFontPoints[i];
+  return list;
+}
+
+void BookReader::setStyle(const QString& key, const QVariant& value) {
+  Style next = m_style;
+  const int n = value.toInt();
+  if (key == "fontPoints") {
+    next.fontPoints = nearestFontPoints(n);
+  } else if (key == "lineHeight") {
+    next.lineHeight = clampValue(n, 80, 200);
+  } else if (key == "margin") {
+    next.margin = clampValue(n, 8, 96);
+  } else if (key == "theme") {
+    next.theme = clampIndex(n, 2);
+  } else if (key == "hyphenation") {
+    next.hyphenation = value.toBool();
+  } else if (key == "textAlign") {
+    next.textAlign = (n == 1 || n == 4) ? n : 0;
+  } else if (key == "paragraphGap") {
+    next.paragraphGap = value.toBool();
+  } else if (key == "indent") {
+    next.indent = value.toBool();
+  } else if (key == "wordSpacing") {
+    next.wordSpacing = clampValue(n, -2, 4);
+  } else if (key == "letterSpacing") {
+    next.letterSpacing = clampValue(n, -2, 5);
+  } else if (key == "bookStyles") {
+    next.bookStyles = value.toBool();
+  } else {
+    std::fprintf(stderr, "[ERR] [APP] Unknown reader setting %s\n", key.toUtf8().constData());
+    return;
+  }
+  applyStyle(next);
+}
+
+void BookReader::resetLayout() {
+  Style next = defaultStyle();
+  next.theme = m_style.theme;
+  applyStyle(next);
+}
+
+void BookReader::applyStyle(const Style& next) {
+  const Style& cur = m_style;
+  const bool needsLayout = next.fontPoints != cur.fontPoints || next.lineHeight != cur.lineHeight ||
+                           next.margin != cur.margin || next.hyphenation != cur.hyphenation ||
+                           next.textAlign != cur.textAlign || next.paragraphGap != cur.paragraphGap ||
+                           next.indent != cur.indent || next.wordSpacing != cur.wordSpacing ||
+                           next.letterSpacing != cur.letterSpacing || next.bookStyles != cur.bookStyles;
+  if (!needsLayout && next.theme == cur.theme) return;
+  m_style = next;
   QSettings settings;
-  settings.setValue("reader/fontSize", m_fontSize);
-  settings.setValue("reader/lineSpacing", m_lineSpacing);
-  settings.setValue("reader/margins", m_margins);
-  settings.setValue("reader/theme", m_theme);
-  settings.setValue("reader/hyphenation", m_hyphenation);
+  settings.setValue("reader/fontPoints", m_style.fontPoints);
+  settings.setValue("reader/lineHeight", m_style.lineHeight);
+  settings.setValue("reader/marginPx", m_style.margin);
+  settings.setValue("reader/theme", m_style.theme);
+  settings.setValue("reader/hyphenation", m_style.hyphenation);
+  settings.setValue("reader/textAlign", m_style.textAlign);
+  settings.setValue("reader/paragraphGap", m_style.paragraphGap);
+  settings.setValue("reader/indent", m_style.indent);
+  settings.setValue("reader/wordSpacing", m_style.wordSpacing);
+  settings.setValue("reader/letterSpacing", m_style.letterSpacing);
+  settings.setValue("reader/bookStyles", m_style.bookStyles);
   emit settingsChanged();
 
   if (!needsLayout) {
     // Theme only: recolour the page on screen, no new layout needed.
     if (!m_lastGray.isEmpty()) {
-      m_image = toImage(m_lastGray, m_width, m_height, m_theme);
+      m_image = toImage(m_lastGray, m_width, m_height, m_style.theme);
       emit pageChanged();
     }
     if (!m_previewGray.isEmpty()) {
-      m_previewImage = toImage(m_previewGray, m_width, previewHeight(m_height), m_theme);
+      m_previewImage = toImage(m_previewGray, m_width, previewHeight(m_height), m_style.theme);
       emit previewChanged();
     }
     return;
@@ -898,7 +1024,7 @@ void BookReader::onPreviewFinished() {
   if (gray.isEmpty()) return;
   // The top of the page is enough to judge the type, at its real size.
   m_previewGray = gray;
-  m_previewImage = toImage(m_previewGray, m_width, previewHeight(m_height), m_theme);
+  m_previewImage = toImage(m_previewGray, m_width, previewHeight(m_height), m_style.theme);
   emit previewChanged();
 }
 
