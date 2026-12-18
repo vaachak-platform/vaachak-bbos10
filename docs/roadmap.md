@@ -3,12 +3,12 @@
 Ordered to retire the biggest risks first. Each phase ends with something
 that runs.
 
-## Phase 0: Device and toolchain (in progress)
+## Phase 0: Device and toolchain (done)
 
 - [x] NDK Docker image (`novelprofessor/bbndk`) builds and packages a Cascades
       app from the command line (`scripts/build-app-in-docker.sh`).
-- [x] 4-tab app skeleton (Books, Comics, Audio, Settings) with an Active Frame.
-- [ ] Install the `.bar` on the Leap (rooted, so no debug token needed). **Gate.**
+- [x] App skeleton with a tab menu and an Active Frame.
+- [x] Install the `.bar` on the Leap (rooted, so no debug token needed).
 
 ## Phase 1: Engine extraction
 
@@ -24,7 +24,7 @@ that runs.
 - [x] 1b: cross-compile the engine with GCC 9 for armle-v7
       (`scripts/build-engine-bb10.sh`).
 
-## Phase 2: Books tab
+## Phase 2: Books and catalogs (done in 0.4.0 and 0.5.0)
 
 - [x] Link the engine into the app; render pages to `QImage` on a worker thread.
 - [x] Approved UI (0.3.0): tab menu; library with Recent/All, Continue
@@ -51,20 +51,29 @@ that runs.
 - [ ] Library index in SQLite (today: QSettings, fine for hundreds of books).
 - [ ] Collections.
 
-## Phase 3: Comics
+## Phase 3: Audiobooks (done in 1.0.0)
+
+- [x] Engine probe (`engine/src/vaachak_audio.cpp`, `vaachak_audio_probe`):
+      length, title, author, album, chapters and cover from ID3v2 (CHAP,
+      APIC), MP3 Xing/VBRI, MP4/M4B (`mvhd`, Nero `chpl`, `ilst`), FLAC,
+      Ogg Vorbis/Opus, WAV and ADTS AAC. Checked in CI under ASan/UBSan.
+- [x] Shelf: M4B files and folder-per-book audiobooks, covers (embedded or
+      `cover.jpg`/`folder.jpg`), All / Continue / Finished, search, sort.
+      Probes are cached per file, so a rescan only reads new files.
+- [x] Player on `bb::multimedia::MediaPlayer`: one timeline across files,
+      chapters, skip back/forward, speeds 0.5x-3x per book, sleep timer
+      (minutes or end of chapter), position saved every 10 s and on pause.
+- [x] `NowPlayingConnection` for the lock screen and headset buttons;
+      `run_when_backgrounded` so listening continues when minimized.
+- [ ] TTS: no public BB10 TTS API was found; evaluate eSpeak-NG (has Hindi
+      and Gujarati voices).
+
+## Phase 4: Comics (next release)
 
 - CBZ via sticky's `lib/ZipFile` (miniz). One-page-at-a-time decode with
   `QImageReader::setScaledSize`, 3-page ring buffer.
 - LTR/RTL pager and vertical webtoon scroll.
 - CBR is not planned (unrar licence).
-
-## Phase 4: Audio
-
-- `bb::multimedia::MediaPlayer` + `NowPlayingConnection` for lock-screen and
-  headset controls. Verify playback-speed support on 10.3 before promising it.
-- Folder-based audiobooks, resume positions, sleep timer.
-- TTS: no public BB10 TTS API was found; evaluate eSpeak-NG (has Hindi and
-  Gujarati voices).
 
 ## Phase 5: Network
 

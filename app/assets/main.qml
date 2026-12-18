@@ -41,12 +41,10 @@ TabbedPane {
     }
     Tab {
         title: qsTr("Audiobooks")
-        description: qsTr("%1 audio files").arg(library.audiobooks.length)
+        description: player.active ? player.title
+            : (audio.books.length == 1 ? qsTr("1 audiobook") : qsTr("%1 audiobooks").arg(audio.books.length))
         imageSource: "asset:///images/tab_audio.png"
-        PlaceholderTab {
-            heading: qsTr("Audiobooks")
-            body: qsTr("%1 audio files found. The player comes in a later release.").arg(library.audiobooks.length)
-        }
+        AudioTab {}
     }
     Tab {
         title: qsTr("Collections")

@@ -7,13 +7,15 @@ SOURCES += \
     $$quote($$BASEDIR/src/applicationui.cpp) \
     $$quote($$BASEDIR/src/librarymodel.cpp) \
     $$quote($$BASEDIR/src/bookreader.cpp) \
-    $$quote($$BASEDIR/src/catalog.cpp)
+    $$quote($$BASEDIR/src/catalog.cpp) \
+    $$quote($$BASEDIR/src/audiobooks.cpp)
 
 HEADERS += \
     $$quote($$BASEDIR/src/applicationui.hpp) \
     $$quote($$BASEDIR/src/librarymodel.hpp) \
     $$quote($$BASEDIR/src/bookreader.hpp) \
     $$quote($$BASEDIR/src/catalog.hpp) \
+    $$quote($$BASEDIR/src/audiobooks.hpp) \
     $$quote($$BASEDIR/src/logfile.hpp) \
     $$quote($$BASEDIR/src/enginelock.hpp)
 
@@ -34,7 +36,11 @@ OTHER_FILES += \
     $$quote($$BASEDIR/assets/CatalogTab.qml) \
     $$quote($$BASEDIR/assets/CatalogFeedPage.qml) \
     $$quote($$BASEDIR/assets/AddCatalogSheet.qml) \
-    $$quote($$BASEDIR/assets/SearchSheet.qml)
+    $$quote($$BASEDIR/assets/SearchSheet.qml) \
+    $$quote($$BASEDIR/assets/AudioTab.qml) \
+    $$quote($$BASEDIR/assets/AudioPlayerPage.qml) \
+    $$quote($$BASEDIR/assets/AudioChaptersSheet.qml) \
+    $$quote($$BASEDIR/assets/MiniPlayer.qml)
 
 INCLUDEPATH += $$quote($$BASEDIR/src)
 

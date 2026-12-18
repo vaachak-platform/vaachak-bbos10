@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks the engine's search, touch hit-testing, footnote, plain-text and
-# dictionary APIs through vaachak-render. Run from the repository root after
+# Checks the engine's search, touch hit-testing, footnote, plain-text,
+# dictionary and audiobook APIs through vaachak-render. Run from the repository root after
 # building build-san (see .github/workflows/ci.yml):
 #   test/engine-extras.sh build-san/tools/vaachak-render/vaachak-render sd
 set -euo pipefail
@@ -48,4 +48,22 @@ if "$render" --dict "$sd" /dict/test/test zebra >"$work/d3.log"; then
   echo "zebra should not be found" >&2
   exit 1
 fi
+# Audiobooks: length, tags, chapters and covers straight from the containers.
+mkdir -p "$work/audio"
+python3 "$(dirname "$0")/make_audio_fixtures.py" "$work/audio"
+"$render" --audio "$work/audio/tagged.mp3" "$work/cover1.jpg" >"$work/a1.log"
+expect "duration_ms 9981 title \[Tagged Book\] artist \[Ada Writer\] album \[Collected Tales\] cover 1 chapters 2" "$work/a1.log"
+expect "chapter 4000 Ending" "$work/a1.log"
+expect "cover: 0" "$work/a1.log"
+"$render" --audio "$work/audio/plain.mp3" >"$work/a2.log"
+expect "duration_ms 9981 title \[\]" "$work/a2.log"
+"$render" --audio "$work/audio/boxed.m4b" "$work/cover2.jpg" >"$work/a3.log"
+expect "duration_ms 90500 title \[Boxed Book\] artist \[Bo Author\] album \[Boxed Series\] cover 1 chapters 3" "$work/a3.log"
+expect "chapter 61250 Part Three" "$work/a3.log"
+cmp -s "$work/cover1.jpg" "$work/cover2.jpg" || { echo "covers differ" >&2; exit 1; }
+"$render" --audio "$work/audio/lossless.flac" >"$work/a4.log"
+expect "duration_ms 50000 title \[Flac Book\] artist \[Fay Narrator\]" "$work/a4.log"
+"$render" --audio "$work/audio/short.wav" >"$work/a5.log"
+expect "duration_ms 2500" "$work/a5.log"
+
 echo "engine extras: all checks passed"

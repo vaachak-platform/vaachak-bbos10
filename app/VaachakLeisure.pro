@@ -2,7 +2,7 @@ APP_NAME = VaachakLeisure
 
 CONFIG += qt warn_on cascades10
 
-LIBS += -lbbsystem -lbbdata -lbbdevice -lbb
+LIBS += -lbbsystem -lbbdata -lbbdevice -lbbmultimedia -lbb
 
 # Reading engine: C API header plus a self-contained shared library built by
 # scripts/build-engine-bb10.sh (GCC 9, static libstdc++ inside).
