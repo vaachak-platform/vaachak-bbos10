@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QMutexLocker>
 #include <QSettings>
 #include <QtConcurrentRun>
 #include <bb/ImageData>
@@ -9,42 +10,130 @@
 #include <bb/cascades/Image>
 #include <cstdio>
 
+#include "enginelock.hpp"
 #include "logfile.hpp"
 #include "vaachak_engine.h"
 
 namespace {
 
-// Runs on a worker thread. Lays out the chapter if needed and renders one
-// page. page < 0 means "last page of this chapter" (used when going back).
-BookReader::Job renderJob(vaachak_book* book, int spine, int page, int width, int height) {
+// Paper and ink per theme (0 paper, 1 sepia, 2 night), as in the approved design.
+const unsigned kPaper[3] = {0xF6F1E7, 0xEFE3C8, 0x000000};
+const unsigned kInk[3] = {0x1F1B16, 0x3B2E1E, 0xC9C4BA};
+// Layout choices behind the Text and theme panel.
+const uint16_t kMargins[3] = {24, 40, 64};       // narrow, medium, wide (px)
+const uint8_t kLineSpacing[3] = {90, 100, 115};  // tight, normal, loose (%)
+// Rough reading speed for "time left": EPUB text bytes include markup, so
+// this is deliberately higher than plain-text characters per minute.
+const double kBytesPerMinute = 2500.0;
+
+struct Request {
+  vaachak_book* book;
+  QString openPath;  // open this first when book is 0
+  int spine;
+  int page;        // -1 = last page of the chapter
+  float fraction;  // >= 0: pick the page at this fraction of the chapter
+  int width;
+  int height;
+};
+
+// Runs on a worker thread.
+BookReader::Job renderJob(Request req) {
+  QMutexLocker lock(&engineMutex());
   BookReader::Job job;
-  job.spine = spine;
-  job.page = page;
-  job.pageCount = vaachak_book_page_count(book, spine);
+  job.opened = 0;
+  job.openError = 0;
+  job.spine = req.spine;
+  job.page = req.page;
+  job.pageCount = 0;
+  job.rc = 0;
+  job.progress = 0.0f;
+  vaachak_book* book = req.book;
+  if (!book) {
+    const QByteArray path = req.openPath.toUtf8();
+    book = vaachak_book_open(path.constData(), &job.openError);
+    job.opened = book;
+    if (!book) {
+      job.rc = job.openError;
+      return job;
+    }
+  }
+  const int spines = vaachak_book_spine_count(book);
+  if (job.spine < 0 || job.spine >= spines) job.spine = 0;
+  job.pageCount = vaachak_book_page_count(book, job.spine);
   job.rc = job.pageCount;
   if (job.pageCount <= 0) return job;
-  if (job.page < 0 || job.page >= job.pageCount) job.page = page < 0 ? job.pageCount - 1 : 0;
-  job.gray.resize(width * height);
-  job.rc = vaachak_book_render_page(book, spine, job.page, reinterpret_cast<uint8_t*>(job.gray.data()),
+  if (req.fraction >= 0.0f) {
+    job.page = static_cast<int>(req.fraction * job.pageCount);
+  } else if (job.page < 0) {
+    job.page = job.pageCount - 1;
+  }
+  if (job.page >= job.pageCount) job.page = job.pageCount - 1;
+  if (job.page < 0) job.page = 0;
+  job.gray.resize(req.width * req.height);
+  job.rc = vaachak_book_render_page(book, job.spine, job.page, reinterpret_cast<uint8_t*>(job.gray.data()),
                                     static_cast<size_t>(job.gray.size()));
+  job.progress = vaachak_book_progress(book, job.spine, job.page, job.pageCount);
   return job;
 }
 
-QVariant toImage(const QByteArray& gray, int width, int height) {
+// Runs on a worker thread: title and author of each EPUB, one at a time so
+// page turns can take the engine in between.
+QVariantList metadataJob(QStringList paths) {
+  QVariantList out;
+  char title[256];
+  char author[256];
+  for (int i = 0; i < paths.size(); ++i) {
+    if (!paths.at(i).endsWith(QLatin1String(".epub"), Qt::CaseInsensitive)) continue;
+    const QByteArray path = paths.at(i).toUtf8();
+    int rc;
+    {
+      QMutexLocker lock(&engineMutex());
+      rc = vaachak_read_metadata(path.constData(), title, sizeof title, author, sizeof author);
+    }
+    if (rc != VAACHAK_OK) continue;
+    QVariantMap m;
+    m["path"] = paths.at(i);
+    m["title"] = QString::fromUtf8(title);
+    m["author"] = QString::fromUtf8(author);
+    out << m;
+  }
+  return out;
+}
+
+unsigned char mix(unsigned ink, unsigned paper, int shift, unsigned v) {
+  const int a = (ink >> shift) & 0xFF;
+  const int b = (paper >> shift) & 0xFF;
+  return static_cast<unsigned char>(a + (b - a) * static_cast<int>(v) / 255);
+}
+
+// Engine gray (0 black .. 255 white) to the theme's ink .. paper colours.
+QVariant toImage(const QByteArray& gray, int width, int height, int theme) {
+  unsigned char lut[256][3];
+  for (unsigned v = 0; v < 256; ++v) {
+    lut[v][0] = mix(kInk[theme], kPaper[theme], 16, v);
+    lut[v][1] = mix(kInk[theme], kPaper[theme], 8, v);
+    lut[v][2] = mix(kInk[theme], kPaper[theme], 0, v);
+  }
   bb::ImageData data(bb::PixelFormat::RGBX, width, height);
   const uchar* src = reinterpret_cast<const uchar*>(gray.constData());
   for (int y = 0; y < height; ++y) {
     unsigned char* row = data.pixels() + y * data.bytesPerLine();
     for (int x = 0; x < width; ++x) {
-      const uchar v = src[y * width + x];
-      row[4 * x] = v;
-      row[4 * x + 1] = v;
-      row[4 * x + 2] = v;
+      const unsigned char* c = lut[src[y * width + x]];
+      row[4 * x] = c[0];
+      row[4 * x + 1] = c[1];
+      row[4 * x + 2] = c[2];
       row[4 * x + 3] = 0xFF;
     }
   }
   return QVariant::fromValue(bb::cascades::Image(data));
 }
+
+QString colorName(unsigned rgb) { return QString("#%1").arg(rgb, 6, 16, QLatin1Char('0')); }
+
+int clampIndex(int v, int max) { return v < 0 ? 0 : (v > max ? max : v); }
+
+QString bookmarkKey(const QString& path) { return "bookmarks/" + path; }
 
 }  // namespace
 
@@ -56,89 +145,156 @@ BookReader::BookReader(QObject* parent)
       m_page(0),
       m_pageCount(0),
       m_spineCount(0),
+      m_tocIndex(-1),
+      m_progress(0.0),
       m_width(0),
       m_height(0),
       m_engineReady(false),
-      m_watcher(new QFutureWatcher<Job>(this)) {
+      m_watcher(new QFutureWatcher<Job>(this)),
+      m_metadataWatcher(new QFutureWatcher<QVariantList>(this)) {
+  QSettings settings;
+  m_fontSize = clampIndex(settings.value("reader/fontSize", 2).toInt(), 3);
+  m_lineSpacing = clampIndex(settings.value("reader/lineSpacing", 1).toInt(), 2);
+  m_margins = clampIndex(settings.value("reader/margins", 1).toInt(), 2);
+  m_theme = clampIndex(settings.value("reader/theme", 0).toInt(), 2);
+  m_hyphenation = settings.value("reader/hyphenation", true).toBool();
   connect(m_watcher, SIGNAL(finished()), this, SLOT(onJobFinished()));
+  connect(m_metadataWatcher, SIGNAL(finished()), this, SLOT(onMetadataFinished()));
 }
 
 BookReader::~BookReader() {
-  m_watcher->waitForFinished();
+  m_metadataWatcher->waitForFinished();
   close();
   vaachak_engine_shutdown();
 }
 
-QString BookReader::position() const {
-  if (!m_book || m_pageCount <= 0) return QString();
-  return tr("Chapter %1 of %2 · page %3 of %4").arg(m_spine + 1).arg(m_spineCount).arg(m_page + 1).arg(m_pageCount);
+void BookReader::start(int width, int height) {
+  m_width = width;
+  m_height = height;
+  initEngine();
 }
 
-bool BookReader::ensureEngine(int width, int height) {
-  if (m_engineReady && width == m_width && height == m_height) return true;
+bool BookReader::initEngine() {
   // "/" as storage root keeps real device paths valid; the layout cache goes
   // to the app's private data folder.
   const QString cache = QDir::currentPath() + "/data/layout-cache";
   QDir().mkpath(cache);
   vaachak_layout layout;
-  layout.page_width = static_cast<uint16_t>(width);
-  layout.page_height = static_cast<uint16_t>(height);
-  layout.margin = 40;
-  layout.font_size = 2;  // 14 pt bitmap face; the Leap is ~294 ppi
-  layout.hyphenation = 1;
+  layout.page_width = static_cast<uint16_t>(m_width);
+  layout.page_height = static_cast<uint16_t>(m_height);
+  layout.margin = kMargins[m_margins];
+  layout.font_size = static_cast<uint8_t>(m_fontSize);
+  layout.hyphenation = m_hyphenation ? 1 : 0;
+  layout.line_spacing = kLineSpacing[m_lineSpacing];
   const QByteArray cacheUtf8 = cache.toUtf8();
-  if (vaachak_engine_init("/", cacheUtf8.constData(), &layout) != VAACHAK_OK) return false;
-  m_engineReady = true;
-  m_width = width;
-  m_height = height;
-  return true;
+  QMutexLocker lock(&engineMutex());
+  m_engineReady = vaachak_engine_init("/", cacheUtf8.constData(), &layout) == VAACHAK_OK;
+  return m_engineReady;
 }
 
-void BookReader::open(const QString& path, int width, int height) {
-  if (m_busy) return;
+QString BookReader::chapterTitle() const {
+  if (m_tocIndex >= 0 && m_tocIndex < m_toc.size()) return m_toc.at(m_tocIndex).toMap().value("title").toString();
+  return m_book ? tr("Section %1").arg(m_spine + 1) : QString();
+}
+
+QString BookReader::pageLabel() const {
+  if (!m_book || m_pageCount <= 0) return QString();
+  return tr("Page %1 of %2 in chapter").arg(m_page + 1).arg(m_pageCount);
+}
+
+QString BookReader::progressLabel() const {
+  if (!m_book) return QString();
+  const int percent = static_cast<int>(m_progress * 100.0 + 0.5);
+  QSettings settings;
+  const double size = settings.value("meta/" + m_path + "/size", 0).toDouble();
+  const int minutes = static_cast<int>(size * (1.0 - m_progress) / kBytesPerMinute + 0.5);
+  if (size <= 0 || minutes <= 0) return tr("%1% of book").arg(percent);
+  if (minutes < 60) return tr("%1% of book · about %2 min left").arg(percent).arg(minutes);
+  return tr("%1% of book · about %2 h %3 min left").arg(percent).arg(minutes / 60).arg(minutes % 60);
+}
+
+QString BookReader::paperColor() const { return colorName(kPaper[m_theme]); }
+QString BookReader::inkColor() const { return colorName(kInk[m_theme]); }
+
+float BookReader::pageFraction() const {
+  return m_pageCount > 0 ? static_cast<float>(m_page) / static_cast<float>(m_pageCount) : 0.0f;
+}
+
+void BookReader::open(const QString& path) {
+  if (m_busy || path.isEmpty()) return;
   close();
-  if (!ensureEngine(width, height)) {
+  if (!m_engineReady && !initEngine()) {
     setStatus(tr("Could not start the reading engine."), false);
     return;
   }
-  int err = 0;
-  const QByteArray pathUtf8 = path.toUtf8();
-  m_book = vaachak_book_open(pathUtf8.constData(), &err);
-  if (!m_book) {
-    std::fflush(stderr);
-    const QString why = lastEngineError();
-    setStatus(why.isEmpty() ? tr("Could not open this book (error %1).").arg(err)
-                            : tr("Could not open this book (error %1): %2").arg(err).arg(why),
-              false);
-    return;
+  {
+    // A file copied over SSH can keep owner-only permissions the app's user
+    // cannot read; say so plainly instead of a bare engine error code.
+    QFile probe(path);
+    if (!probe.open(QIODevice::ReadOnly)) {
+      setStatus(tr("Vaachak can't read this file (%1). If you copied it to the phone over SSH, run "
+                   "\"chmod 644\" on it and try again.")
+                    .arg(probe.errorString()),
+                false);
+      return;
+    }
   }
-  m_path = path;
-  m_title = QString::fromUtf8(vaachak_book_title(m_book));
-  if (m_title.isEmpty()) m_title = path.section('/', -1);
-  m_spineCount = vaachak_book_spine_count(m_book);
+  m_pendingPath = path;
+  m_title = path.section('/', -1);
+  m_author.clear();
+  m_toc.clear();
+  m_tocIndex = -1;
+  m_progress = 0.0;
   emit bookChanged();
-
   QSettings settings;
   const int spine = settings.value("progress/" + path + "/spine", 0).toInt();
-  const int page = settings.value("progress/" + path + "/page", 0).toInt();
-  requestPage(spine, page, false);
+  const QVariant fraction = settings.value("progress/" + path + "/fraction");
+  setStatus(tr("Opening…"), true);
+  Request req = {0,
+                 path,
+                 spine,
+                 settings.value("progress/" + path + "/page", 0).toInt(),
+                 fraction.isValid() ? fraction.toFloat() : -1.0f,
+                 m_width,
+                 m_height};
+  m_watcher->setFuture(QtConcurrent::run(renderJob, req));
+}
+
+void BookReader::loadBookInfo() {
+  QMutexLocker lock(&engineMutex());
+  m_title = QString::fromUtf8(vaachak_book_title(m_book));
+  if (m_title.isEmpty()) m_title = m_path.section('/', -1);
+  m_author = QString::fromUtf8(vaachak_book_author(m_book));
+  m_spineCount = vaachak_book_spine_count(m_book);
+  m_toc.clear();
+  const int count = vaachak_book_toc_count(m_book);
+  for (int i = 0; i < count; ++i) {
+    QVariantMap entry;
+    entry["title"] = QString::fromUtf8(vaachak_book_toc_title(m_book, i));
+    entry["spine"] = vaachak_book_toc_spine(m_book, i);
+    entry["level"] = vaachak_book_toc_level(m_book, i);
+    entry["index"] = i;
+    m_toc << entry;
+  }
+  QSettings settings;
+  settings.setValue("meta/" + m_path + "/size", static_cast<double>(vaachak_book_size(m_book)));
 }
 
 void BookReader::next() {
   if (!m_book || m_busy) return;
   if (m_page + 1 < m_pageCount) {
-    requestPage(m_spine, m_page + 1, false);
+    requestPage(m_spine, m_page + 1, -1.0f);
   } else if (m_spine + 1 < m_spineCount) {
-    requestPage(m_spine + 1, 0, false);
+    requestPage(m_spine + 1, 0, -1.0f);
   }
 }
 
 void BookReader::previous() {
   if (!m_book || m_busy) return;
   if (m_page > 0) {
-    requestPage(m_spine, m_page - 1, false);
+    requestPage(m_spine, m_page - 1, -1.0f);
   } else if (m_spine > 0) {
-    requestPage(m_spine - 1, -1, true);
+    requestPage(m_spine - 1, -1, -1.0f);
   }
 }
 
@@ -146,6 +302,7 @@ void BookReader::close() {
   m_watcher->waitForFinished();
   if (m_book) {
     saveProgress();
+    QMutexLocker lock(&engineMutex());
     vaachak_book_close(m_book);
     m_book = 0;
   }
@@ -153,33 +310,80 @@ void BookReader::close() {
   m_pageCount = 0;
 }
 
-void BookReader::requestPage(int spine, int page, bool fromEnd) {
+void BookReader::goToToc(int tocIndex) {
+  if (!m_book || m_busy || tocIndex < 0 || tocIndex >= m_toc.size()) return;
+  const int spine = m_toc.at(tocIndex).toMap().value("spine").toInt();
+  if (spine >= 0) requestPage(spine, 0, -1.0f);
+}
+
+void BookReader::goToProgress(double progress) {
+  if (!m_book || m_busy) return;
+  int spine = 0;
+  float fraction = 0.0f;
+  {
+    QMutexLocker lock(&engineMutex());
+    if (vaachak_book_locate(m_book, static_cast<float>(progress), &spine, &fraction) != VAACHAK_OK) return;
+  }
+  requestPage(spine, 0, fraction);
+}
+
+void BookReader::requestPage(int spine, int page, float fraction) {
   setStatus(tr("Laying out…"), true);
-  m_watcher->setFuture(QtConcurrent::run(renderJob, m_book, spine, fromEnd ? -1 : page, m_width, m_height));
+  Request req = {m_book, QString(), spine, page, fraction, m_width, m_height};
+  m_watcher->setFuture(QtConcurrent::run(renderJob, req));
 }
 
 void BookReader::onJobFinished() {
   const Job job = m_watcher->result();
+  if (job.opened) {
+    m_book = job.opened;
+    m_path = m_pendingPath;
+    loadBookInfo();
+    emit bookChanged();
+    emit bookmarksChanged();
+    emit bookOpened(m_path, m_title, m_author);
+  } else if (!m_book) {
+    std::fflush(stderr);
+    const QString why = lastEngineError();
+    setStatus(why.isEmpty() ? tr("Could not open this book (error %1).").arg(job.openError)
+                            : tr("Could not open this book (error %1): %2").arg(job.openError).arg(why),
+              false);
+    return;
+  }
   if (job.rc < 0) {
     setStatus(tr("Could not lay out chapter %1 (error %2).").arg(job.spine + 1).arg(job.rc), false);
     return;
   }
   if (job.pageCount == 0) {
-    // Empty chapter (e.g. a cover-only spine item): skip in the same direction.
+    // Empty chapter (e.g. a cover-only spine item): skip in the direction of travel.
+    const bool backwards = job.spine < m_spine;
     m_spine = job.spine;
     m_page = 0;
     m_pageCount = 0;
-    setStatus(QString(), false);
-    if (job.spine + 1 < m_spineCount) requestPage(job.spine + 1, 0, false);
+    if (backwards && job.spine > 0) {
+      requestPage(job.spine - 1, -1, -1.0f);
+    } else if (job.spine + 1 < m_spineCount) {
+      requestPage(job.spine + 1, 0, -1.0f);
+    } else {
+      setStatus(QString(), false);
+    }
     return;
   }
   m_spine = job.spine;
   m_page = job.page;
   m_pageCount = job.pageCount;
-  m_image = toImage(job.gray, m_width, m_height);
+  m_progress = job.progress;
+  {
+    QMutexLocker lock(&engineMutex());
+    m_tocIndex = vaachak_book_toc_index_for_spine(m_book, m_spine);
+  }
+  m_lastGray = job.gray;
+  m_image = toImage(job.gray, m_width, m_height, m_theme);
   setStatus(QString(), false);
   emit pageChanged();
+  emit bookmarksChanged();
   saveProgress();
+  emit positionChanged(m_path, m_progress);
 }
 
 void BookReader::setStatus(const QString& status, bool busy) {
@@ -189,10 +393,151 @@ void BookReader::setStatus(const QString& status, bool busy) {
 }
 
 void BookReader::saveProgress() {
-  if (m_path.isEmpty()) return;
+  if (m_path.isEmpty() || m_pageCount <= 0) return;
   QSettings settings;
   settings.setValue("progress/" + m_path + "/spine", m_spine);
   settings.setValue("progress/" + m_path + "/page", m_page);
+  // The fraction survives a change of font size or margins; the page does not.
+  settings.setValue("progress/" + m_path + "/fraction", pageFraction());
+  settings.setValue("progress/" + m_path + "/book", m_progress);
+  settings.setValue("progress/" + m_path + "/chapter", chapterTitle());
+}
+
+// Bookmarks are stored as "spine fraction" so they survive layout changes.
+QVariantList BookReader::bookmarks() const {
+  QVariantList out;
+  if (m_path.isEmpty()) return out;
+  QSettings settings;
+  const QStringList marks = settings.value(bookmarkKey(m_path)).toStringList();
+  for (int i = 0; i < marks.size(); ++i) {
+    const QStringList parts = marks.at(i).split('\t');
+    if (parts.size() < 4) continue;
+    QVariantMap m;
+    m["index"] = i;
+    m["spine"] = parts.at(0).toInt();
+    m["fraction"] = parts.at(1).toDouble();
+    m["percent"] = parts.at(2).toInt();
+    m["chapter"] = parts.at(3);
+    out << m;
+  }
+  return out;
+}
+
+bool BookReader::bookmarked() const {
+  if (!m_book || m_pageCount <= 0) return false;
+  const QVariantList marks = bookmarks();
+  for (int i = 0; i < marks.size(); ++i) {
+    const QVariantMap m = marks.at(i).toMap();
+    if (m.value("spine").toInt() != m_spine) continue;
+    if (static_cast<int>(m.value("fraction").toDouble() * m_pageCount + 0.0001) == m_page) return true;
+  }
+  return false;
+}
+
+void BookReader::toggleBookmark() {
+  if (!m_book || m_pageCount <= 0) return;
+  QSettings settings;
+  QStringList marks = settings.value(bookmarkKey(m_path)).toStringList();
+  for (int i = 0; i < marks.size(); ++i) {
+    const QStringList parts = marks.at(i).split('\t');
+    if (parts.size() >= 2 && parts.at(0).toInt() == m_spine &&
+        static_cast<int>(parts.at(1).toDouble() * m_pageCount + 0.0001) == m_page) {
+      marks.removeAt(i);
+      settings.setValue(bookmarkKey(m_path), marks);
+      emit bookmarksChanged();
+      return;
+    }
+  }
+  QString chapter = chapterTitle();
+  chapter.replace('\t', ' ');
+  marks << QString("%1\t%2\t%3\t%4")
+               .arg(m_spine)
+               .arg(pageFraction(), 0, 'f', 6)
+               .arg(static_cast<int>(m_progress * 100.0 + 0.5))
+               .arg(chapter);
+  settings.setValue(bookmarkKey(m_path), marks);
+  emit bookmarksChanged();
+}
+
+void BookReader::goToBookmark(int index) {
+  const QVariantList marks = bookmarks();
+  for (int i = 0; i < marks.size(); ++i) {
+    const QVariantMap m = marks.at(i).toMap();
+    if (m.value("index").toInt() == index && m_book && !m_busy) {
+      requestPage(m.value("spine").toInt(), 0, m.value("fraction").toFloat());
+      return;
+    }
+  }
+}
+
+void BookReader::removeBookmark(int index) {
+  QSettings settings;
+  QStringList marks = settings.value(bookmarkKey(m_path)).toStringList();
+  if (index < 0 || index >= marks.size()) return;
+  marks.removeAt(index);
+  settings.setValue(bookmarkKey(m_path), marks);
+  emit bookmarksChanged();
+}
+
+void BookReader::applySettings(int fontSize, int lineSpacing, int margins, int theme, bool hyphenation) {
+  fontSize = clampIndex(fontSize, 3);
+  lineSpacing = clampIndex(lineSpacing, 2);
+  margins = clampIndex(margins, 2);
+  theme = clampIndex(theme, 2);
+  const bool relayout =
+      fontSize != m_fontSize || lineSpacing != m_lineSpacing || margins != m_margins || hyphenation != m_hyphenation;
+  if (!relayout && theme == m_theme) return;
+  m_fontSize = fontSize;
+  m_lineSpacing = lineSpacing;
+  m_margins = margins;
+  m_theme = theme;
+  m_hyphenation = hyphenation;
+  QSettings settings;
+  settings.setValue("reader/fontSize", m_fontSize);
+  settings.setValue("reader/lineSpacing", m_lineSpacing);
+  settings.setValue("reader/margins", m_margins);
+  settings.setValue("reader/theme", m_theme);
+  settings.setValue("reader/hyphenation", m_hyphenation);
+  emit settingsChanged();
+
+  if (!relayout) {
+    // Theme only: recolour the page on screen, no new layout needed.
+    if (!m_lastGray.isEmpty()) {
+      m_image = toImage(m_lastGray, m_width, m_height, m_theme);
+      emit pageChanged();
+    }
+    return;
+  }
+  // New layout: reopen the book at the same place under the new settings.
+  m_watcher->waitForFinished();
+  m_metadataWatcher->waitForFinished();
+  const QString path = m_path;
+  close();
+  m_path.clear();
+  initEngine();
+  if (!path.isEmpty()) open(path);
+}
+
+void BookReader::readMetadata(const QStringList& paths) {
+  if (paths.isEmpty()) return;
+  if (m_metadataWatcher->isRunning()) {
+    m_metadataQueue << paths;
+    return;
+  }
+  m_metadataWatcher->setFuture(QtConcurrent::run(metadataJob, paths));
+}
+
+void BookReader::onMetadataFinished() {
+  const QVariantList results = m_metadataWatcher->result();
+  for (int i = 0; i < results.size(); ++i) {
+    const QVariantMap m = results.at(i).toMap();
+    emit metadataRead(m.value("path").toString(), m.value("title").toString(), m.value("author").toString());
+  }
+  if (!m_metadataQueue.isEmpty()) {
+    const QStringList next = m_metadataQueue;
+    m_metadataQueue.clear();
+    m_metadataWatcher->setFuture(QtConcurrent::run(metadataJob, next));
+  }
 }
 
 QString lastEngineError() {
@@ -205,6 +550,15 @@ QString lastEngineError() {
     const QByteArray& line = lines.at(i);
     const int tag = line.indexOf("[ERR] ");
     if (tag < 0) continue;
+    // The engine's own "Failed to load" wrapper says only that the open
+    // failed; prefer the error logged just before it, which says why.
+    if (line.indexOf("[BB10] Failed to load") >= 0 && i > 0) {
+      bool earlier = false;
+      for (int j = i - 1; j >= 0 && j >= i - 40; --j) {
+        if (lines.at(j).indexOf("[ERR] ") >= 0) earlier = true;
+      }
+      if (earlier) continue;
+    }
     // "[ms] [ERR] [ORIGIN] message" -> "ORIGIN: message"
     QString rest = QString::fromUtf8(line.mid(tag + 6)).trimmed();
     const int close = rest.indexOf(']');

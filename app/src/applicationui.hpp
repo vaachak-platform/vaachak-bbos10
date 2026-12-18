@@ -9,11 +9,13 @@ class Application;
 }
 }  // namespace bb
 
+class BookReader;
 class LibraryModel;
 
-// Owns the QML scene (4-tab TabbedPane) and the Active Frame cover.
-// Note: this is Qt 4.8 / C++03 code built by the NDK's GCC 4.6/4.8. The C++20
-// reading engine is linked later through engine/include/vaachak_engine.h.
+// Owns the QML scene (tab menu: Books, Comics, Audiobooks, Collections,
+// Settings), the reader and library models, and the Active Frame cover.
+// Note: this is Qt 4.8 / C++03 code built by the NDK's GCC 4.6. The C++20
+// reading engine is reached only through engine/include/vaachak_engine.h.
 class ApplicationUI : public QObject {
   Q_OBJECT
  public:
@@ -22,6 +24,7 @@ class ApplicationUI : public QObject {
 
  private:
   LibraryModel* m_library;
+  BookReader* m_reader;
 };
 
 #endif

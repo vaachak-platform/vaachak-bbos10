@@ -26,9 +26,14 @@ that runs.
 
 ## Phase 2: Books tab
 
-- Link the engine into the app; render pages to `QImage` on a worker thread.
-- Library index (SQLite) over `/accounts/1000/shared/books` and the SD card.
-- Tap zones, swipe and keyboard page turns (Q10/Passport), progress saving.
+- [x] Link the engine into the app; render pages to `QImage` on a worker thread.
+- [x] Approved UI (0.3.0): tab menu; library with Recent/All, Continue
+      Reading, cover grid, search, sort and a long-press menu; reader with
+      tap/swipe/keyboard turns, progress slider, contents, bookmarks and a
+      Text panel (size, spacing, margins, Paper/Sepia/Night, hyphenation);
+      Settings tab; Active Frame with the current book.
+- [ ] Library index in SQLite (today: QSettings, fine for hundreds of books).
+- [ ] Search inside a book, SD-card fonts, Collections.
 - Text quality: the engine draws 1-bit e-ink glyphs. Replace with an
   anti-aliased path (grayscale glyph bitmaps or a QPainter backend for the
   page model) and add fonts sized for 294 ppi.

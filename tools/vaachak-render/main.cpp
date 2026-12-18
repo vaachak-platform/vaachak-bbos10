@@ -28,6 +28,12 @@ int main(int argc, char** argv) {
     }
   } session;
 
+  char metaTitle[128];
+  char metaAuthor[128];
+  if (vaachak_read_metadata(argv[2], metaTitle, sizeof metaTitle, metaAuthor, sizeof metaAuthor) == VAACHAK_OK) {
+    std::printf("metadata: %s / %s\n", metaTitle, metaAuthor);
+  }
+
   int err = 0;
   vaachak_book* book = session.book = vaachak_book_open(argv[2], &err);
   if (!book) {
@@ -38,8 +44,22 @@ int main(int argc, char** argv) {
   const int page = std::atoi(argv[4]);
   std::printf("title: %s\nauthor: %s\nspine items: %d\n", vaachak_book_title(book), vaachak_book_author(book),
               vaachak_book_spine_count(book));
+  const int toc = vaachak_book_toc_count(book);
+  std::printf("toc entries: %d\n", toc);
+  for (int i = 0; i < toc && i < 3; ++i) {
+    std::printf("  [%d] level %d spine %d: %s\n", i, vaachak_book_toc_level(book, i), vaachak_book_toc_spine(book, i),
+                vaachak_book_toc_title(book, i));
+  }
   const int pages = vaachak_book_page_count(book, spine);
   std::printf("spine %d pages: %d\n", spine, pages);
+  if (pages > 0) {
+    const float progress = vaachak_book_progress(book, spine, page, pages);
+    int backSpine = -1;
+    float backFraction = 0.0f;
+    vaachak_book_locate(book, progress, &backSpine, &backFraction);
+    std::printf("progress after page %d: %.1f%% (locates to spine %d at %.2f)\n", page + 1, 100.0 * progress, backSpine,
+                backFraction);
+  }
   if (pages == VAACHAK_ERR_RANGE) return 3;
   if (pages < 0) return 1;
   if (pages == 0) return 0;

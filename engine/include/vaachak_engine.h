@@ -44,6 +44,7 @@ typedef struct vaachak_layout {
   uint16_t margin;      /* pixels on each side */
   uint8_t font_size;    /* 0=small, 1=medium, 2=large, 3=x-large */
   uint8_t hyphenation;  /* 0 or 1 */
+  uint8_t line_spacing; /* line height in percent of the font's, 70-200; 0 means 100 */
 } vaachak_layout;
 
 /*
@@ -75,6 +76,44 @@ VAACHAK_API int vaachak_book_page_count(vaachak_book* book, int spine_index);
  */
 VAACHAK_API int vaachak_book_render_page(vaachak_book* book, int spine_index, int page_index, uint8_t* gray_out,
                                          size_t gray_out_size);
+
+/*
+ * Table of contents. Titles are owned by the book and valid until the next
+ * vaachak_book_toc_title call or until the book is closed.
+ * vaachak_book_toc_spine returns the spine index an entry points to, or a
+ * negative error. vaachak_book_toc_level is 0 for top-level entries.
+ */
+VAACHAK_API int vaachak_book_toc_count(const vaachak_book* book);
+VAACHAK_API const char* vaachak_book_toc_title(vaachak_book* book, int toc_index);
+VAACHAK_API int vaachak_book_toc_spine(const vaachak_book* book, int toc_index);
+VAACHAK_API int vaachak_book_toc_level(const vaachak_book* book, int toc_index);
+/* Index of the TOC entry that covers a spine item, or a negative error. */
+VAACHAK_API int vaachak_book_toc_index_for_spine(const vaachak_book* book, int spine_index);
+
+/*
+ * Position in the whole book, 0.0-1.0, for page_index of page_count in
+ * spine_index. Weighted by chapter size, so it is stable before every
+ * chapter has been laid out.
+ */
+VAACHAK_API float vaachak_book_progress(const vaachak_book* book, int spine_index, int page_index, int page_count);
+
+/*
+ * Inverse of vaachak_book_progress: the spine item and the fraction through
+ * it (0.0-1.0) for a position in the whole book. Used by the progress slider.
+ */
+VAACHAK_API int vaachak_book_locate(const vaachak_book* book, float progress, int* spine_out,
+                                    float* spine_fraction_out);
+
+/*
+ * Title and author of an EPUB without laying it out: reuses the book's
+ * metadata cache when it exists, else parses only content.opf. Strings are
+ * NUL-terminated and truncated to fit. Needs vaachak_engine_init first.
+ */
+VAACHAK_API int vaachak_read_metadata(const char* path, char* title_out, size_t title_size, char* author_out,
+                                      size_t author_size);
+
+/* Size of the EPUB's text content in bytes, for "time left" estimates. */
+VAACHAK_API size_t vaachak_book_size(const vaachak_book* book);
 
 VAACHAK_API const char* vaachak_engine_version(void);
 

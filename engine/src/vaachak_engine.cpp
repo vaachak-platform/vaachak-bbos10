@@ -17,6 +17,8 @@
 #include <builtinFonts/all.h>
 #include <fontIds.h>
 
+#include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -58,6 +60,9 @@ ReaderRenderSpec makeSpec(const vaachak_layout& layout) {
   spec.viewportWidth = static_cast<uint16_t>(layout.page_width - 2 * layout.margin);
   spec.viewportHeight = static_cast<uint16_t>(layout.page_height - 2 * layout.margin);
   spec.hyphenationEnabled = layout.hyphenation != 0;
+  // Same range the sticky reader allows (CrossPointSettings::clampedLineHeightPercent).
+  const unsigned percent = layout.line_spacing == 0 ? 100U : std::clamp<unsigned>(layout.line_spacing, 70U, 200U);
+  spec.lineCompression = static_cast<float>(percent) / 100.0f;
   return spec;
 }
 
@@ -67,6 +72,7 @@ struct vaachak_book {
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Section> section;
   int sectionSpine = -1;
+  std::string tocTitle;  // backs the pointer vaachak_book_toc_title returns
 };
 
 extern "C" {
@@ -137,8 +143,12 @@ vaachak_book* vaachak_book_open(const char* path, int* error_out) {
   auto* book = new (std::nothrow) vaachak_book();
   if (!book) return fail(VAACHAK_ERR_NOMEM);
   book->epub = std::make_shared<Epub>(std::string(path), g_cacheDir);
-  if (!book->epub->load(true)) {
-    LOG_ERR("BB10", "Failed to load %s", path);
+  if (!book->epub->load(true, false, Epub::XLocationLoadMode::Immediate, true)) {
+    static const char* const kReasons[] = {"none",      "out of memory", "invalid or unreadable",
+                                           "protected", "loan expired",  "loan clock unavailable"};
+    const unsigned reason = static_cast<unsigned>(book->epub->getLastLoadFailure());
+    LOG_ERR("BB10", "Failed to load %s (%s)", path,
+            reason < sizeof(kReasons) / sizeof(kReasons[0]) ? kReasons[reason] : "unknown");
     delete book;
     return fail(VAACHAK_ERR_OPEN);
   }
@@ -202,6 +212,97 @@ int vaachak_book_render_page(vaachak_book* book, int spine_index, int page_index
     uint8_t* out = gray_out + static_cast<size_t>(y) * L.page_width;
     for (int x = 0; x < L.page_width; ++x) out[x] = (row[x >> 3] & (0x80 >> (x & 7))) ? 255 : 0;
   }
+  return VAACHAK_OK;
+}
+
+}  // extern "C"
+
+extern "C" {
+
+int vaachak_book_toc_count(const vaachak_book* book) { return book ? book->epub->getTocItemsCount() : VAACHAK_ERR_ARG; }
+
+const char* vaachak_book_toc_title(vaachak_book* book, int toc_index) {
+  if (!book || toc_index < 0 || toc_index >= book->epub->getTocItemsCount()) return "";
+  book->tocTitle = book->epub->getTocItem(toc_index).title;
+  return book->tocTitle.c_str();
+}
+
+int vaachak_book_toc_spine(const vaachak_book* book, int toc_index) {
+  if (!book) return VAACHAK_ERR_ARG;
+  if (toc_index < 0 || toc_index >= book->epub->getTocItemsCount()) return VAACHAK_ERR_RANGE;
+  const int spine = book->epub->getSpineIndexForTocIndex(toc_index);
+  return spine >= 0 ? spine : VAACHAK_ERR_RANGE;
+}
+
+int vaachak_book_toc_level(const vaachak_book* book, int toc_index) {
+  if (!book) return VAACHAK_ERR_ARG;
+  if (toc_index < 0 || toc_index >= book->epub->getTocItemsCount()) return VAACHAK_ERR_RANGE;
+  const int level = book->epub->getTocItem(toc_index).level;
+  return level > 0 ? level - 1 : 0;
+}
+
+int vaachak_book_toc_index_for_spine(const vaachak_book* book, int spine_index) {
+  if (!book) return VAACHAK_ERR_ARG;
+  if (spine_index < 0 || spine_index >= book->epub->getSpineItemsCount()) return VAACHAK_ERR_RANGE;
+  const int toc = book->epub->getTocIndexForSpineIndex(spine_index);
+  return toc >= 0 ? toc : VAACHAK_ERR_RANGE;
+}
+
+float vaachak_book_progress(const vaachak_book* book, int spine_index, int page_index, int page_count) {
+  if (!book || spine_index < 0 || spine_index >= book->epub->getSpineItemsCount()) return 0.0f;
+  const float inSpine = page_count > 0 ? static_cast<float>(page_index + 1) / static_cast<float>(page_count) : 0.0f;
+  return book->epub->calculateProgress(spine_index, inSpine);
+}
+
+size_t vaachak_book_size(const vaachak_book* book) { return book ? book->epub->getBookSize() : 0; }
+
+int vaachak_book_locate(const vaachak_book* book, float progress, int* spine_out, float* spine_fraction_out) {
+  if (!book || !spine_out || !spine_fraction_out) return VAACHAK_ERR_ARG;
+  const int count = book->epub->getSpineItemsCount();
+  if (count <= 0) return VAACHAK_ERR_RANGE;
+  const float p = std::clamp(progress, 0.0f, 1.0f);
+  int spine = 0;
+  float fraction = 0.0f;
+  if (book->epub->resolveLocationPercentToSpineProgress(p * 100.0f, spine, fraction)) {
+    *spine_out = spine;
+    *spine_fraction_out = std::clamp(fraction, 0.0f, 1.0f);
+    return VAACHAK_OK;
+  }
+  // No location index: walk cumulative chapter sizes, the same weighting
+  // vaachak_book_progress falls back to.
+  const size_t total = book->epub->getBookSize();
+  if (total == 0) {
+    *spine_out = std::min(count - 1, static_cast<int>(p * static_cast<float>(count)));
+    *spine_fraction_out = 0.0f;
+    return VAACHAK_OK;
+  }
+  const float target = p * static_cast<float>(total);
+  size_t before = 0;
+  for (int i = 0; i < count; ++i) {
+    const size_t end = book->epub->getCumulativeSpineItemSize(i);
+    if (static_cast<float>(end) >= target || i == count - 1) {
+      const size_t len = end > before ? end - before : 0;
+      *spine_out = i;
+      *spine_fraction_out =
+          len ? std::clamp((target - static_cast<float>(before)) / static_cast<float>(len), 0.0f, 1.0f) : 0.0f;
+      return VAACHAK_OK;
+    }
+    before = end;
+  }
+  return VAACHAK_ERR_RANGE;
+}
+
+int vaachak_read_metadata(const char* path, char* title_out, size_t title_size, char* author_out, size_t author_size) {
+  if (!g_engine || !path || !title_out || !author_out || title_size == 0 || author_size == 0) return VAACHAK_ERR_ARG;
+  Epub epub(std::string(path), g_cacheDir);
+  std::string title;
+  std::string author;
+  if (!epub.loadMetadata(title, author, true)) {
+    LOG_ERR("BB10", "Could not read metadata of %s", path);
+    return VAACHAK_ERR_OPEN;
+  }
+  std::snprintf(title_out, title_size, "%s", title.c_str());
+  std::snprintf(author_out, author_size, "%s", author.c_str());
   return VAACHAK_OK;
 }
 
