@@ -58,7 +58,7 @@ class LibraryModel : public QObject {
   QStringList m_comics;
   QStringList m_audiobooks;
   QString m_view;      // "recent" or "all"
-  QString m_sortMode;  // "title", "author" or "added"
+  QString m_sortMode;  // "progress", "title", "author" or "added"
   QString m_filter;
 };
 

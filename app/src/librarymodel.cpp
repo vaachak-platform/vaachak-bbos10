@@ -56,19 +56,34 @@ bool byAuthor(const QVariant& a, const QVariant& b) {
 bool byAdded(const QVariant& a, const QVariant& b) {
   return a.toMap().value("added").toLongLong() > b.toMap().value("added").toLongLong();
 }
-// Recent: books you have opened, latest first, then the newest additions.
-bool byRecent(const QVariant& a, const QVariant& b) {
-  const qint64 la = a.toMap().value("lastOpened").toLongLong();
-  const qint64 lb = b.toMap().value("lastOpened").toLongLong();
-  if (la != lb) return la > lb;
-  return byAdded(a, b);
+// Progress: books under way first, furthest along first; then unread;
+// finished books last.
+int progressGroup(const QVariantMap& m) {
+  if (m.value("finished").toBool()) return 2;
+  return m.value("progress").toDouble() > 0.0 ? 0 : 1;
+}
+bool byProgress(const QVariant& a, const QVariant& b) {
+  const QVariantMap x = a.toMap();
+  const QVariantMap y = b.toMap();
+  const int gx = progressGroup(x);
+  const int gy = progressGroup(y);
+  if (gx != gy) return gx < gy;
+  const double px = x.value("progress").toDouble();
+  const double py = y.value("progress").toDouble();
+  if (px != py) return px > py;
+  return byTitle(a, b);
 }
 }  // namespace
 
-LibraryModel::LibraryModel(QObject* parent) : QObject(parent), m_view("recent"), m_sortMode("title") {
+LibraryModel::LibraryModel(QObject* parent) : QObject(parent), m_view("recent"), m_sortMode("progress") {
   QSettings settings;
   m_view = settings.value("library/view", "recent").toString();
-  m_sortMode = settings.value("library/sort", "title").toString();
+  // 1.0.x: All is sorted by progress unless chosen otherwise since then.
+  if (settings.value("library/sortVersion", 0).toInt() < 2) {
+    settings.setValue("library/sort", "progress");
+    settings.setValue("library/sortVersion", 2);
+  }
+  m_sortMode = settings.value("library/sort", "progress").toString();
 }
 
 QStringList LibraryModel::folders() const {
@@ -130,12 +145,13 @@ QVariantList LibraryModel::items() const {
     }
     out << m;
   }
-  if (m_view == QLatin1String("recent")) {
-    qStableSort(out.begin(), out.end(), byRecent);
+  // Recent: newest files (added or downloaded) first. All: as chosen.
+  if (m_view == QLatin1String("recent") || m_sortMode == QLatin1String("added")) {
+    qStableSort(out.begin(), out.end(), byAdded);
+  } else if (m_sortMode == QLatin1String("progress")) {
+    qStableSort(out.begin(), out.end(), byProgress);
   } else if (m_sortMode == QLatin1String("author")) {
     qStableSort(out.begin(), out.end(), byAuthor);
-  } else if (m_sortMode == QLatin1String("added")) {
-    qStableSort(out.begin(), out.end(), byAdded);
   } else {
     qStableSort(out.begin(), out.end(), byTitle);
   }

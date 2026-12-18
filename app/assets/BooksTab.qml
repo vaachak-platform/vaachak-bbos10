@@ -116,22 +116,25 @@ NavigationPane {
             },
             ActionItem {
                 title: library.sortMode == "author" ? qsTr("Sort: Author")
-                     : (library.sortMode == "added" ? qsTr("Sort: Added") : qsTr("Sort: Title"))
+                     : (library.sortMode == "added" ? qsTr("Sort: Added")
+                     : (library.sortMode == "title" ? qsTr("Sort: Title") : qsTr("Sort: Progress")))
                 imageSource: "asset:///images/ic_sort.png"
                 ActionBar.placement: ActionBarPlacement.OnBar
                 onTriggered: {
-                    // Sorting applies to All; Recent is always by last opened.
+                    // Sorting applies to All; Recent is always newest first.
                     if (library.view != "all") {
                         library.view = "all";
                         titleBar.selectedIndex = 1;
                         return;
                     }
-                    if (library.sortMode == "title") {
+                    if (library.sortMode == "progress") {
+                        library.sortMode = "title";
+                    } else if (library.sortMode == "title") {
                         library.sortMode = "author";
                     } else if (library.sortMode == "author") {
                         library.sortMode = "added";
                     } else {
-                        library.sortMode = "title";
+                        library.sortMode = "progress";
                     }
                 }
             },
