@@ -18,6 +18,7 @@ NavigationPane {
         page.kind = kind;
         page.title = title;
         page.search = search == undefined ? "" : search;
+        page.startUrl = url;
         catalogNav.push(page);
         if (entries != undefined) {
             page.show(entries);

@@ -150,8 +150,16 @@ QString httpMessage(int status) {
       return Catalog::tr("No internet connection, or the site could not be found.");
     case VAACHAK_HTTP_ERR_CONNECT:
       return Catalog::tr("Could not reach the site. Check the connection and try again.");
-    case VAACHAK_HTTP_ERR_TLS:
-      return Catalog::tr("The secure connection failed. Check that the phone's date and time are right.");
+    case VAACHAK_HTTP_ERR_TLS: {
+      char detail[256];
+      const int code = vaachak_http_tls_error(detail, sizeof(detail));
+      // wolfSSL's ASN_BEFORE_DATE_E (-150) and ASN_AFTER_DATE_E (-151): a
+      // certificate outside its dates, which is almost always the phone's clock.
+      if (code == -150 || code == -151) {
+        return Catalog::tr("The secure connection failed. Check that the phone's date and time are right.");
+      }
+      return Catalog::tr("The secure connection failed (%1).").arg(QString::fromUtf8(detail));
+    }
     case VAACHAK_HTTP_ERR_WRITE:
       return Catalog::tr("Could not save the file. Check that the phone has free space.");
     case VAACHAK_HTTP_ERR_CANCELLED:
@@ -411,40 +419,83 @@ bool parseOpds(const QByteArray& data, const Catalog::Request& req, QVariantMap&
   return true;
 }
 
+QString wikisourceApi(const QString& lang) {
+  return QString::fromLatin1("https://%1.wikisource.org/w/api.php?action=query&format=json&formatversion=2").arg(lang);
+}
+
 QString wikisourceSearchUrl(const QString& lang, const QString& query, int offset) {
-  return QString::fromLatin1(
-             "https://%1.wikisource.org/w/api.php?action=query&format=json&formatversion=2&list=search"
-             "&srnamespace=0&srprop=&srlimit=%2&sroffset=%3&srsearch=")
-             .arg(lang, QString::number(kWikisourcePageSize), QString::number(offset)) +
+  return wikisourceApi(lang) +
+         QString::fromLatin1("&list=search&srnamespace=0&srprop=&srlimit=%1&sroffset=%2&srsearch=")
+             .arg(QString::number(kWikisourcePageSize), QString::number(offset)) +
          encode(query.trimmed());
 }
 
+// A language's book list starts with yesterday's most read works...
+QString wikisourcePopularUrl(const QString& lang, int offset) {
+  QString url = wikisourceApi(lang) + QLatin1String("&list=mostviewed&pvimlimit=100&meta=siteinfo&siprop=general");
+  if (offset > 0) url += QLatin1String("&pvimoffset=") + QString::number(offset);
+  return url;
+}
+
+// ...then every other work, A to Z.
+QString wikisourceAllUrl(const QString& lang, const QString& from) {
+  QString url =
+      wikisourceApi(lang) + QLatin1String("&list=allpages&apnamespace=0&apfilterredir=nonredirects&aplimit=200");
+  if (!from.isEmpty()) url += QLatin1String("&apcontinue=") + encode(from);
+  return url;
+}
+
+QString wikisourceExportUrl(const QString& lang, const QString& work) {
+  QString page = work;
+  page.replace(QLatin1Char(' '), QLatin1Char('_'));
+  return QString::fromLatin1("https://ws-export.wmcloud.org/?format=epub-3&lang=%1&page=").arg(lang) + encode(page);
+}
+
+// Reads a MediaWiki search, most-viewed or all-pages answer as a list of
+// works. Chapters are subpages ("Book/Chapter 2" belongs to "Book"), so search
+// hits fold into their book, and the book lists keep only whole works.
 bool parseWikisource(const QByteArray& data, const QString& url, QVariantMap& feed) {
   bb::data::JsonDataAccess json;
   const QVariantMap root = json.loadFromBuffer(data).toMap();
   if (json.hasError() || !root.contains(QLatin1String("query"))) return false;
   const QUrl parsed = QUrl::fromEncoded(url.toUtf8());
   const QString lang = parsed.host().section(QLatin1Char('.'), 0, 0);
-  const QString query = parsed.queryItemValue(QLatin1String("srsearch"));
-  const QVariantList hits = root.value(QLatin1String("query")).toMap().value(QLatin1String("search")).toList();
+  const QVariantMap query = root.value(QLatin1String("query")).toMap();
+  const QVariantMap cont = root.value(QLatin1String("continue")).toMap();
+  const bool searching = query.contains(QLatin1String("search"));
+  const bool popular = query.contains(QLatin1String("mostviewed"));
+  const QString mainPage = query.value(QLatin1String("general")).toMap().value(QLatin1String("mainpage")).toString();
+  const QVariantList pages = query
+                                 .value(searching ? QLatin1String("search")
+                                        : popular ? QLatin1String("mostviewed")
+                                                  : QLatin1String("allpages"))
+                                 .toList();
   QVariantList entries;
   QStringList seen;
-  for (int i = 0; i < hits.size(); ++i) {
-    // Chapters are subpages: "Book/Chapter 2" belongs to "Book".
-    const QString work =
-        hits.at(i).toMap().value(QLatin1String("title")).toString().section(QLatin1Char('/'), 0, 0).trimmed();
+  for (int i = 0; i < pages.size(); ++i) {
+    const QVariantMap page = pages.at(i).toMap();
+    if (page.contains(QLatin1String("ns")) && page.value(QLatin1String("ns")).toInt() != 0) continue;
+    const QString title = page.value(QLatin1String("title")).toString().trimmed();
+    if (title.isEmpty() || title == mainPage) continue;
+    if (!searching && title.contains(QLatin1Char('/'))) continue;
+    const QString work = title.section(QLatin1Char('/'), 0, 0).trimmed();
     if (work.isEmpty() || seen.contains(work)) continue;
     seen.append(work);
-    QString page = work;
-    page.replace(QLatin1Char(' '), QLatin1Char('_'));
-    const QString epub =
-        QString::fromLatin1("https://ws-export.wmcloud.org/?format=epub-3&lang=%1&page=").arg(lang) + encode(page);
-    entries.append(entry(QLatin1String("book"), work, languageName(lang), QString(), epub, QString()));
+    entries.append(
+        entry(QLatin1String("book"), work, languageName(lang), QString(), wikisourceExportUrl(lang, work), QString()));
   }
   QString next;
-  const QVariantMap cont = root.value(QLatin1String("continue")).toMap();
-  if (cont.contains(QLatin1String("sroffset"))) {
-    next = wikisourceSearchUrl(lang, query, cont.value(QLatin1String("sroffset")).toInt());
+  if (searching) {
+    if (cont.contains(QLatin1String("sroffset"))) {
+      next = wikisourceSearchUrl(lang, parsed.queryItemValue(QLatin1String("srsearch")),
+                                 cont.value(QLatin1String("sroffset")).toInt());
+    }
+  } else if (popular) {
+    next = cont.contains(QLatin1String("pvimoffset"))
+               ? wikisourcePopularUrl(lang, cont.value(QLatin1String("pvimoffset")).toInt())
+               : wikisourceAllUrl(lang, QString());
+  } else if (cont.contains(QLatin1String("apcontinue"))) {
+    next = wikisourceAllUrl(lang, cont.value(QLatin1String("apcontinue")).toString());
   }
   feed.insert(QLatin1String("entries"), entries);
   feed.insert(QLatin1String("next"), next);
@@ -469,6 +520,15 @@ Catalog::Result fetchJob(const Catalog::Request& req) {
     parsed = parseStandardEbooks(QString::fromUtf8(data), req.url, result.feed);
   } else if (req.kind == QLatin1String("wikisource")) {
     parsed = parseWikisource(data, req.url, result.feed);
+    // An A-Z batch can hold nothing but chapters: read on until a page has
+    // works, so the list never shows an empty page with more behind it.
+    Catalog::Request more = req;
+    for (int i = 0; parsed && i < 5 && result.feed.value(QLatin1String("entries")).toList().isEmpty(); ++i) {
+      more.url = result.feed.value(QLatin1String("next")).toString();
+      if (more.url.isEmpty() || (more.cancel && *more.cancel)) break;
+      if (get(more, more.url, more.workFile) != 200) break;
+      parsed = parseWikisource(readAndRemove(more.workFile), more.url, result.feed);
+    }
   } else {
     parsed = parseOpds(data, req, result.feed);
   }
@@ -610,7 +670,9 @@ QVariantList Catalog::wikisourceLanguages() const {
   for (int i = 0; i < kWikisourceLanguageCount; ++i) {
     QVariantMap e = entry(QLatin1String("nav"), QString::fromUtf8(kWikisourceLanguages[i].native), QString(),
                           tr(kWikisourceLanguages[i].name), QString(), QLatin1String("wikisource"));
-    e.insert(QLatin1String("search"), QLatin1String("wikisource:") + QLatin1String(kWikisourceLanguages[i].code));
+    const QString code = QLatin1String(kWikisourceLanguages[i].code);
+    e.insert(QLatin1String("search"), QLatin1String("wikisource:") + code);
+    e.insert(QLatin1String("url"), wikisourcePopularUrl(code, 0));
     list.append(e);
   }
   return list;
