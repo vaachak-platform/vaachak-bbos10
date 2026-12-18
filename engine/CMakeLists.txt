@@ -44,6 +44,11 @@ if(VAACHAK_BUNDLED_WOLFSSL)
   string(APPEND CMAKE_C_FLAGS " -Wno-error")
   add_subdirectory(${VAACHAK_WOLFSSL_DIR} ${CMAKE_CURRENT_BINARY_DIR}/wolfssl EXCLUDE_FROM_ALL)
   set_target_properties(wolfssl PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  # Big numbers up to 4096 bits. On 32-bit ARM wolfSSL's default is 3072,
+  # which cannot check RSA-4096 roots such as ISRG Root X1 (Let's Encrypt), so
+  # most catalog sites failed with "ASN no signer" / "ASN sig error". PUBLIC,
+  # because sp_int's size is part of the structs the engine shares with it.
+  target_compile_definitions(wolfssl PUBLIC SP_INT_BITS=4096)
   set(WOLFSSL_LINK wolfssl)
 else()
   find_package(PkgConfig REQUIRED)

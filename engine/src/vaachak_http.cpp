@@ -25,6 +25,11 @@
 #include <wolfssl/error-ssl.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 
+#if defined(SP_INT_BITS) && SP_INT_BITS < 4096
+// Many root certificates (ISRG Root X1 among them) are RSA-4096.
+#error "wolfSSL must be built with SP_INT_BITS >= 4096 to verify catalog sites"
+#endif
+
 #include <mutex>
 #include <string>
 
