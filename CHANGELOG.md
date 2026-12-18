@@ -22,6 +22,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - README and release notes say plainly that the packages install on rooted
   phones only.
 
+### Added
+
+- `scripts/make-keystore.sh` creates a signing keystore locally.
+
+### Fixed
+
+- `scripts/sign-bar.sh` (and so `sign-release.sh`) stopped at the NDK
+  environment script ("$1: unbound variable") before signing.
+
 ## [1.0.0] - 2026-12-18
 
 The first stable release: Books, Catalogs and Audiobooks are complete.

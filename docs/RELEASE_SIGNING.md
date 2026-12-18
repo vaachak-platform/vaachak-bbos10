@@ -21,6 +21,15 @@ until `toolchain/` changes.
 
 ## 2. Sign on your machine
 
+No keystore yet? Create one once (it asks for a new password):
+
+```bash
+scripts/make-keystore.sh "Your Name"
+```
+
+This writes `~/.rim/author.p12`. Back it up with its password: updates to an
+installed app must be signed with the same keystore.
+
 ```bash
 scripts/sign-release.sh v0.3.0 ~/.rim/author.p12
 # or, to request the RDK signature as well:
