@@ -76,6 +76,18 @@ VAACHAK_API const char* vaachak_book_title(const vaachak_book* book);
 VAACHAK_API const char* vaachak_book_author(const vaachak_book* book);
 VAACHAK_API int vaachak_book_spine_count(const vaachak_book* book);
 
+/* dc:language from the OPF, e.g. "hi" or "en-GB"; "" when missing. */
+VAACHAK_API const char* vaachak_book_language(const vaachak_book* book);
+
+/* The spine item's path inside the EPUB (zip), e.g. "OEBPS/text/ch1.xhtml".
+ * Valid until the next call on this book. */
+VAACHAK_API const char* vaachak_book_spine_href(vaachak_book* book, int spine_index);
+
+/* Extracts every file of the EPUB under dest_dir (a logical path), keeping
+ * the zip's folder structure. Used to show a book in a web view, which
+ * shapes scripts the page engine cannot (Devanagari, Gujarati, ...). */
+VAACHAK_API int vaachak_book_extract_all(vaachak_book* book, const char* dest_dir);
+
 /* Lays out the chapter if needed (cached on disk), returns its page count. */
 VAACHAK_API int vaachak_book_page_count(vaachak_book* book, int spine_index);
 

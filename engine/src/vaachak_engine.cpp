@@ -16,6 +16,7 @@
 #include <HalScalableFont.h>
 #include <HalStorage.h>
 #include <Logging.h>
+#include <ZipFile.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -24,6 +25,7 @@
 #include <memory>
 #include <new>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -104,7 +106,8 @@ struct vaachak_book {
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Section> section;
   int sectionSpine = -1;
-  std::string tocTitle;  // backs the pointer vaachak_book_toc_title returns
+  std::string tocTitle;   // backs the pointer vaachak_book_toc_title returns
+  std::string spineHref;  // backs the pointer vaachak_book_spine_href returns
 };
 
 extern "C" {
@@ -220,6 +223,47 @@ const char* vaachak_book_title(const vaachak_book* book) { return book ? book->e
 const char* vaachak_book_author(const vaachak_book* book) { return book ? book->epub->getAuthor().c_str() : ""; }
 int vaachak_book_spine_count(const vaachak_book* book) {
   return book ? book->epub->getSpineItemsCount() : VAACHAK_ERR_ARG;
+}
+
+const char* vaachak_book_language(const vaachak_book* book) { return book ? book->epub->getLanguage().c_str() : ""; }
+
+const char* vaachak_book_spine_href(vaachak_book* book, int spine_index) {
+  if (!book || spine_index < 0 || spine_index >= book->epub->getSpineItemsCount()) return "";
+  book->spineHref = book->epub->getSpineItem(spine_index).href;
+  return book->spineHref.c_str();
+}
+
+static bool makeParents(const std::string& path) {
+  for (size_t slash = path.find('/', 1); slash != std::string::npos; slash = path.find('/', slash + 1)) {
+    const std::string dir = path.substr(0, slash);
+    if (!Storage.exists(dir.c_str()) && !Storage.mkdir(dir.c_str())) return false;
+  }
+  return true;
+}
+
+int vaachak_book_extract_all(vaachak_book* book, const char* dest_dir) {
+  if (!book || !dest_dir || !*dest_dir) return VAACHAK_ERR_ARG;
+  std::string root(dest_dir);
+  while (root.size() > 1 && root.back() == '/') root.pop_back();
+  ZipFile zip(book->epub->getPath());
+  std::vector<std::string> entries;
+  if (!zip.enumerateFilePaths([&entries](std::string_view path) {
+        // Directories end in '/'; anything climbing out of dest_dir is refused.
+        if (!path.empty() && path.back() != '/' && path.find("..") == std::string_view::npos) {
+          entries.emplace_back(path);
+        }
+      })) {
+    LOG_ERR("BB10", "Could not list %s", book->epub->getPath().c_str());
+    return VAACHAK_ERR_OPEN;
+  }
+  for (const std::string& entry : entries) {
+    const std::string dest = root + "/" + entry;
+    if (!makeParents(dest) || !book->epub->extractItemToFile(entry, dest)) {
+      LOG_ERR("BB10", "Could not extract %s", entry.c_str());
+      return VAACHAK_ERR_OPEN;
+    }
+  }
+  return VAACHAK_OK;
 }
 
 static int ensureSection(vaachak_book* book, int spine) {

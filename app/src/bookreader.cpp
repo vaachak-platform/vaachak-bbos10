@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QMutexLocker>
 #include <QSettings>
+#include <QUrl>
 #include <QtConcurrentRun>
 #include <bb/ImageData>
 #include <bb/PixelFormat>
@@ -30,12 +31,41 @@ const double kBytesPerMinute = 2500.0;
 struct Request {
   vaachak_book* book;
   QString openPath;  // open this first when book is 0
+  QString webDir;    // where to extract the book if it needs web mode
   int spine;
   int page;        // -1 = last page of the chapter
   float fraction;  // >= 0: pick the page at this fraction of the chapter
   int width;
   int height;
 };
+
+// Scripts the page engine cannot shape (it draws one glyph per character):
+// the Indian languages Vaachak Leisure reads, as BCP 47 primary subtags.
+bool needsWebMode(const QString& language) {
+  static const char* const kCodes[] = {"hi", "mr", "sa", "gu", "bn", "ta",  "te",  "kn", "ml",
+                                       "pa", "or", "ne", "as", "si", "kok", "mai", "bho"};
+  const QString primary = language.section('-', 0, 0).section('_', 0, 0).trimmed().toLower();
+  for (unsigned i = 0; i < sizeof(kCodes) / sizeof(kCodes[0]); ++i) {
+    if (primary == QLatin1String(kCodes[i])) return true;
+  }
+  return false;
+}
+
+// Qt 4.8 has no QDir::removeRecursively.
+void removeTree(const QString& path) {
+  QDir dir(path);
+  if (!dir.exists()) return;
+  const QFileInfoList entries =
+      dir.entryInfoList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden | QDir::System);
+  for (int i = 0; i < entries.size(); ++i) {
+    if (entries.at(i).isDir() && !entries.at(i).isSymLink()) {
+      removeTree(entries.at(i).absoluteFilePath());
+    } else {
+      QFile::remove(entries.at(i).absoluteFilePath());
+    }
+  }
+  QDir().rmdir(path);
+}
 
 // Runs on a worker thread.
 BookReader::Job renderJob(Request req) {
@@ -48,6 +78,7 @@ BookReader::Job renderJob(Request req) {
   job.pageCount = 0;
   job.rc = 0;
   job.progress = 0.0f;
+  job.web = false;
   vaachak_book* book = req.book;
   if (!book) {
     const QByteArray path = req.openPath.toUtf8();
@@ -55,6 +86,23 @@ BookReader::Job renderJob(Request req) {
     job.opened = book;
     if (!book) {
       job.rc = job.openError;
+      return job;
+    }
+    if (needsWebMode(QString::fromUtf8(vaachak_book_language(book)))) {
+      // Extract once; the marker is written only after a complete extraction.
+      const QString marker = req.webDir + "/.complete";
+      if (!QFile::exists(marker)) {
+        removeTree(req.webDir);
+        QDir().mkpath(req.webDir);
+        const QByteArray dir = req.webDir.toUtf8();
+        job.rc = vaachak_book_extract_all(book, dir.constData());
+        if (job.rc != VAACHAK_OK) return job;
+        QFile done(marker);
+        done.open(QIODevice::WriteOnly);
+      }
+      job.web = true;
+      job.webDir = req.webDir;
+      job.rc = VAACHAK_OK;
       return job;
     }
   }
@@ -160,6 +208,8 @@ BookReader::BookReader(QObject* parent)
   m_theme = clampIndex(settings.value("reader/theme", 0).toInt(), 2);
   m_hyphenation = settings.value("reader/hyphenation", true).toBool();
   m_fontName = settings.value("reader/fontFamily", QLatin1String("Slate Pro")).toString();
+  m_webMode = false;
+  m_webStart = 0.0;
   scanFonts();
   connect(m_watcher, SIGNAL(finished()), this, SLOT(onJobFinished()));
   connect(m_metadataWatcher, SIGNAL(finished()), this, SLOT(onMetadataFinished()));
@@ -361,8 +411,11 @@ void BookReader::open(const QString& path) {
   const int spine = settings.value("progress/" + path + "/spine", 0).toInt();
   const QVariant fraction = settings.value("progress/" + path + "/fraction");
   setStatus(tr("Opening…"), true);
+  const QString webDir = QDir::currentPath() + "/data/web/" + QString::number(qHash(path), 16) + "-" +
+                         QString::number(QFileInfo(path).size());
   Request req = {0,
                  path,
+                 webDir,
                  spine,
                  settings.value("progress/" + path + "/page", 0).toInt(),
                  fraction.isValid() ? fraction.toFloat() : -1.0f,
@@ -393,6 +446,10 @@ void BookReader::loadBookInfo() {
 
 void BookReader::next() {
   if (!m_book || m_busy) return;
+  if (m_webMode) {
+    emit webTurn(1);
+    return;
+  }
   if (m_page + 1 < m_pageCount) {
     requestPage(m_spine, m_page + 1, -1.0f);
   } else if (m_spine + 1 < m_spineCount) {
@@ -402,6 +459,10 @@ void BookReader::next() {
 
 void BookReader::previous() {
   if (!m_book || m_busy) return;
+  if (m_webMode) {
+    emit webTurn(-1);
+    return;
+  }
   if (m_page > 0) {
     requestPage(m_spine, m_page - 1, -1.0f);
   } else if (m_spine > 0) {
@@ -419,6 +480,8 @@ void BookReader::close() {
   }
   m_image = QVariant();
   m_pageCount = 0;
+  m_webMode = false;
+  m_webUrl.clear();
 }
 
 void BookReader::goToToc(int tocIndex) {
@@ -440,7 +503,11 @@ void BookReader::goToProgress(double progress) {
 
 void BookReader::requestPage(int spine, int page, float fraction) {
   setStatus(tr("Laying out…"), true);
-  Request req = {m_book, QString(), spine, page, fraction, m_width, m_height};
+  if (m_webMode) {
+    setWebChapter(spine, fraction >= 0.0f ? fraction : (page < 0 ? -1.0 : 0.0));
+    return;
+  }
+  Request req = {m_book, QString(), QString(), spine, page, fraction, m_width, m_height};
   m_watcher->setFuture(QtConcurrent::run(renderJob, req));
 }
 
@@ -459,6 +526,15 @@ void BookReader::onJobFinished() {
     setStatus(why.isEmpty() ? tr("Could not open this book (error %1).").arg(job.openError)
                             : tr("Could not open this book (error %1): %2").arg(job.openError).arg(why),
               false);
+    return;
+  }
+  if (job.web) {
+    m_webMode = true;
+    m_webDir = job.webDir;
+    emit bookChanged();
+    QSettings settings;
+    const QVariant fraction = settings.value("progress/" + m_path + "/fraction");
+    setWebChapter(job.spine, fraction.isValid() ? fraction.toDouble() : 0.0);
     return;
   }
   if (job.rc < 0) {
@@ -495,6 +571,74 @@ void BookReader::onJobFinished() {
   emit bookmarksChanged();
   saveProgress();
   emit positionChanged(m_path, m_progress);
+}
+
+void BookReader::setWebChapter(int spine, double start) {
+  if (spine < 0) spine = 0;
+  if (m_spineCount > 0 && spine >= m_spineCount) spine = m_spineCount - 1;
+  QString href;
+  {
+    QMutexLocker lock(&engineMutex());
+    href = QString::fromUtf8(vaachak_book_spine_href(m_book, spine));
+    m_tocIndex = vaachak_book_toc_index_for_spine(m_book, spine);
+  }
+  m_spine = spine;
+  m_page = 0;
+  m_pageCount = 0;
+  m_webStart = start;
+  m_webUrl = QUrl::fromLocalFile(m_webDir + "/" + href).toString();
+  setStatus(tr("Opening…"), true);
+  emit webChapterChanged();
+}
+
+void BookReader::webPageShown(int page, int pageCount) {
+  if (!m_webMode || pageCount <= 0) return;
+  m_pageCount = pageCount;
+  m_page = page < 0 ? 0 : (page >= pageCount ? pageCount - 1 : page);
+  {
+    QMutexLocker lock(&engineMutex());
+    m_progress = vaachak_book_progress(m_book, m_spine, m_page, m_pageCount);
+  }
+  setStatus(QString(), false);
+  emit pageChanged();
+  emit bookmarksChanged();
+  saveProgress();
+  emit positionChanged(m_path, m_progress);
+}
+
+void BookReader::webChangeChapter(int direction) {
+  if (!m_webMode) return;
+  const int spine = m_spine + (direction < 0 ? -1 : 1);
+  if (spine < 0 || spine >= m_spineCount) return;
+  setWebChapter(spine, direction < 0 ? -1.0 : 0.0);
+}
+
+// CSS for web mode: the reader's font (as @font-face from the same files the
+// page engine uses), size, spacing, margins and theme colours. QML adds the
+// column layout around it.
+QString BookReader::webStyle() const {
+  static const int kFontPx[4] = {21, 24, 27, 30};  // screen pixels, as in the page engine
+  QString css;
+  const int family = fontFamily();
+  if (family >= 0 && family < m_fonts.size()) {
+    static const char* const kFaces[4] = {"font-weight:normal;font-style:normal", "font-weight:bold;font-style:normal",
+                                          "font-weight:normal;font-style:italic", "font-weight:bold;font-style:italic"};
+    for (int i = 0; i < 4; ++i) {
+      const QString path = m_fonts.at(family).at(1 + i);
+      if (path.isEmpty()) continue;
+      css += QString("@font-face{font-family:'VaachakReading';src:url('%1');%2}")
+                 .arg(QUrl::fromLocalFile(path).toString(), QLatin1String(kFaces[i]));
+    }
+  }
+  // A JSON object for the page script; sizes are screen pixels, which the
+  // script divides by window.devicePixelRatio.
+  QString fontFace = css;
+  fontFace.replace('\\', QLatin1String("\\\\")).replace('"', QLatin1String("\\\""));
+  css = QString("{\"fontFace\":\"%1\",\"fontPx\":%2,\"marginPx\":%3,\"line\":%4,\"paper\":\"%5\",\"ink\":\"%6\"}")
+            // One multi-argument arg(): a "%20" in a font URL must not be read as a placeholder.
+            .arg(fontFace, QString::number(kFontPx[m_fontSize]), QString::number(kMargins[m_margins]),
+                 QString::number(1.4 * kLineSpacing[m_lineSpacing] / 100.0), paperColor(), inkColor());
+  return css;
 }
 
 void BookReader::setStatus(const QString& status, bool busy) {

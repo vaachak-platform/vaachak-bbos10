@@ -54,6 +54,10 @@ int main(int argc, char** argv) {
   const int page = std::atoi(argv[4]);
   std::printf("title: %s\nauthor: %s\nspine items: %d\n", vaachak_book_title(book), vaachak_book_author(book),
               vaachak_book_spine_count(book));
+  std::printf("language: %s\nfirst spine item: %s\n", vaachak_book_language(book), vaachak_book_spine_href(book, 0));
+  if (const char* extract = std::getenv("VAACHAK_EXTRACT_DIR")) {
+    std::printf("extract to %s: %d\n", extract, vaachak_book_extract_all(book, extract));
+  }
   const int toc = vaachak_book_toc_count(book);
   std::printf("toc entries: %d\n", toc);
   for (int i = 0; i < toc && i < 3; ++i) {
