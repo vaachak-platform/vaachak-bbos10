@@ -8,6 +8,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Books and Audiobooks: All is sorted by progress (books under way first,
+  furthest along first, then unread, then finished), with Title, Author
+  (Books) and Added still a tap away. Recent lists the newest added or
+  downloaded files first.
+- Audiobooks gain a Recent view next to All, Continue and Finished.
 - README and release notes say plainly that the packages install on rooted
   phones only.
 

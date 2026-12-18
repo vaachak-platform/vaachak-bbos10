@@ -291,8 +291,25 @@ bool byRecent(const QVariant& a, const QVariant& b) {
 bool byTitle(const QVariant& a, const QVariant& b) {
   return naturalLess(a.toMap().value("title").toString(), b.toMap().value("title").toString());
 }
+bool byAdded(const QVariant& a, const QVariant& b) {
+  return a.toMap().value("added").toLongLong() > b.toMap().value("added").toLongLong();
+}
+// Progress: books under way first, furthest along first; then not started;
+// finished books last.
+int progressGroup(const QVariantMap& m) {
+  if (m.value("finished").toBool()) return 2;
+  return m.value("progress").toDouble() > 0.0 ? 0 : 1;
+}
 bool byProgress(const QVariant& a, const QVariant& b) {
-  return a.toMap().value("progress").toDouble() > b.toMap().value("progress").toDouble();
+  const QVariantMap x = a.toMap();
+  const QVariantMap y = b.toMap();
+  const int gx = progressGroup(x);
+  const int gy = progressGroup(y);
+  if (gx != gy) return gx < gy;
+  const double px = x.value("progress").toDouble();
+  const double py = y.value("progress").toDouble();
+  if (px != py) return px > py;
+  return byTitle(a, b);
 }
 
 int nearestChoice(int value, const int* choices, int count, int fallback) {
@@ -421,14 +438,28 @@ QVariantList AudioLibrary::shelf(const QString& query, const QString& view, cons
     if (view == "finished" && !finished) continue;
     out << b;
   }
-  if (sort == "title") {
-    qStableSort(out.begin(), out.end(), byTitle);
-  } else if (sort == "progress") {
-    qStableSort(out.begin(), out.end(), byProgress);
-  } else {
+  // Recent: newest files first. Continue: last listened first. All: as chosen.
+  if (view == "recent" || (view == "all" && sort == "added")) {
+    qStableSort(out.begin(), out.end(), byAdded);
+  } else if (view == "continue") {
     qStableSort(out.begin(), out.end(), byRecent);
+  } else if (sort == "title") {
+    qStableSort(out.begin(), out.end(), byTitle);
+  } else {
+    qStableSort(out.begin(), out.end(), byProgress);
   }
   return out;
+}
+
+QString AudioLibrary::sortMode() const {
+  const QString mode = QSettings().value("audio/sort", "progress").toString();
+  return mode == "title" || mode == "added" ? mode : QString("progress");
+}
+
+void AudioLibrary::setSortMode(const QString& mode) {
+  if (mode == sortMode()) return;
+  QSettings().setValue("audio/sort", mode);
+  emit settingsChanged();
 }
 
 void AudioLibrary::markFinished(const QString& id, bool finished) {

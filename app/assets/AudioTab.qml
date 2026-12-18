@@ -1,12 +1,11 @@
 import bb.cascades 1.3
 import bb.system 1.0
 
-// Audiobook shelf: All / Continue / Finished, search, sort, and the book
+// Audiobook shelf: Recent / All / Continue / Finished, search, sort, and the book
 // that is playing at the bottom. Tap a book to open the player.
 NavigationPane {
     id: nav
 
-    property string sortMode: "recent"
     property int shownCount: 0
     property bool stale: false
 
@@ -42,7 +41,7 @@ NavigationPane {
             return;
         }
         var view = titleBar.selectedValue != undefined ? titleBar.selectedValue : "all";
-        var items = audio.shelf(searchField.text, view, nav.sortMode);
+        var items = audio.shelf(searchField.text, view, audio.sortMode);
         shelfModel.clear();
         shelfModel.append(items);
         nav.shownCount = items.length;
@@ -66,6 +65,10 @@ NavigationPane {
             id: titleBar
             kind: TitleBarKind.Segmented
             options: [
+                Option {
+                    text: qsTr("Recent")
+                    value: "recent"
+                },
                 Option {
                     text: qsTr("All")
                     value: "all"
@@ -115,17 +118,22 @@ NavigationPane {
                 }
             },
             ActionItem {
-                title: nav.sortMode == "title" ? qsTr("Sort: Title")
-                     : (nav.sortMode == "progress" ? qsTr("Sort: Progress") : qsTr("Sort: Recent"))
+                title: audio.sortMode == "title" ? qsTr("Sort: Title")
+                     : (audio.sortMode == "added" ? qsTr("Sort: Added") : qsTr("Sort: Progress"))
                 imageSource: "asset:///images/ic_sort.png"
                 ActionBar.placement: ActionBarPlacement.OnBar
                 onTriggered: {
-                    if (nav.sortMode == "recent") {
-                        nav.sortMode = "title";
-                    } else if (nav.sortMode == "title") {
-                        nav.sortMode = "progress";
+                    // Sorting applies to All; Recent is always newest first.
+                    if (titleBar.selectedValue != "all") {
+                        titleBar.selectedIndex = 1;
+                        return;
+                    }
+                    if (audio.sortMode == "progress") {
+                        audio.sortMode = "title";
+                    } else if (audio.sortMode == "title") {
+                        audio.sortMode = "added";
                     } else {
-                        nav.sortMode = "recent";
+                        audio.sortMode = "progress";
                     }
                     nav.refresh();
                 }

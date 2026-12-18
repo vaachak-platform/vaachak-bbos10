@@ -32,6 +32,8 @@ class AudioLibrary : public QObject {
   // Player defaults (Settings): skip back 5/10/15/30 s, forward 10/15/30/60 s.
   Q_PROPERTY(int skipBack READ skipBack WRITE setSkipBack NOTIFY settingsChanged)
   Q_PROPERTY(int skipForward READ skipForward WRITE setSkipForward NOTIFY settingsChanged)
+  // How All is sorted: "progress" (default), "title" or "added".
+  Q_PROPERTY(QString sortMode READ sortMode WRITE setSortMode NOTIFY settingsChanged)
 
  public:
   explicit AudioLibrary(QObject* parent = 0);
@@ -44,12 +46,15 @@ class AudioLibrary : public QObject {
   int skipForward() const;
   void setSkipBack(int seconds);
   void setSkipForward(int seconds);
+  QString sortMode() const;
+  void setSortMode(const QString& mode);
 
   // Everything the player needs: the map from books plus tracks (path,
   // duration) and chapters (title, start in ms over the whole book).
   Q_INVOKABLE QVariantMap book(const QString& id) const;
-  // Books filtered by words in the title or author, by view ("all",
-  // "continue", "finished") and sorted ("recent", "title", "progress").
+  // Books filtered by words in the title or author and by view: "recent"
+  // (newest files first), "all" (sorted "progress", "title" or "added"),
+  // "continue" (last listened first) or "finished".
   Q_INVOKABLE QVariantList shelf(const QString& query, const QString& view, const QString& sort) const;
   Q_INVOKABLE void markFinished(const QString& id, bool finished);
 
