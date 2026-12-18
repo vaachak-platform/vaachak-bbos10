@@ -6,6 +6,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- README and release notes say plainly that the packages install on rooted
+  phones only.
+
 ### Planned
 
 - Comics: a CBZ reader with page-by-page and webtoon scrolling (next release).

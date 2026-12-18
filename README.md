@@ -67,15 +67,26 @@ If something will not open, the reason is written to
 
 ## Install
 
+> [!IMPORTANT]
+> **Rooted BlackBerry 10 phones only.** BlackBerry's signing servers have been
+> shut down, so these packages cannot get the RDK signature that a stock
+> (unrooted) phone requires. A stock phone refuses them, typically with
+> `failure 881 required signatures missing`.
+
 Each [release](https://github.com/vaachak-platform/vaachak-bbos10/releases)
 carries:
 
-- `VaachakLeisure-<version>-devmode.bar`: for phones in development mode
-  (including rooted phones). Install with `blackberry-deploy -installApp`.
-- `VaachakLeisure-<version>-unsigned.bar`: the release package, signed by the
-  maintainer on their own machine (signing keys never go to CI). See
+- `VaachakLeisure-<version>.bar`: signed by the maintainer (AUTHOR signature
+  only). For rooted phones.
+- `VaachakLeisure-<version>-devmode.bar`: unsigned development-mode build for
+  rooted phones.
+- `VaachakLeisure-<version>-unsigned.bar`: the package before signing. The
+  maintainer signs it on their own machine; signing keys never go to CI. See
   [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
 - `SHA256SUMS.txt`.
+
+Install with `blackberry-deploy -installApp -device <ip> -password <pw> <file>.bar`,
+or any sideloading tool that works on your rooted phone.
 
 ## Build from source (Ubuntu)
 
