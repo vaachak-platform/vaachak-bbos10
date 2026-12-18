@@ -46,6 +46,9 @@ class BookReader : public QObject {
   Q_PROPERTY(double webStart READ webStart NOTIFY webChapterChanged)
   Q_PROPERTY(QString webStyle READ webStyle NOTIFY settingsChanged)
   Q_PROPERTY(QString paperColor READ paperColor NOTIFY settingsChanged)
+  // A sample page in the current font, size, spacing, margins and theme, for
+  // the Settings tab. Empty until startPreview() is called.
+  Q_PROPERTY(QVariant previewImage READ previewImage NOTIFY previewChanged)
   Q_PROPERTY(QString inkColor READ inkColor NOTIFY settingsChanged)
   // Search inside the book: results arrive in batches through searchResults.
   Q_PROPERTY(bool searching READ searching NOTIFY searchStateChanged)
@@ -57,6 +60,7 @@ class BookReader : public QObject {
   virtual ~BookReader();
 
   QVariant image() const { return m_image; }
+  QVariant previewImage() const { return m_previewImage; }
   QString path() const { return m_path; }
   QString title() const { return m_title; }
   QString author() const { return m_author; }
@@ -102,6 +106,9 @@ class BookReader : public QObject {
   // narrow/medium/wide), theme 0-2 (paper/sepia/night).
   Q_INVOKABLE void applySettings(int fontSize, int lineSpacing, int margins, int theme, bool hyphenation);
   Q_INVOKABLE void setFontFamily(int index);
+  // Keeps previewImage up to date with the settings until stopPreview().
+  Q_INVOKABLE void startPreview();
+  Q_INVOKABLE void stopPreview();
   // Web mode: the page QML is showing, and moving to the next (+1) or
   // previous (-1) chapter when a turn runs off the current one.
   Q_INVOKABLE void webPageShown(int page, int pageCount);
@@ -147,6 +154,7 @@ class BookReader : public QObject {
   void statusChanged();
   void bookmarksChanged();
   void settingsChanged();
+  void previewChanged();
   // For the library: what was opened, and where the reader is now.
   void bookOpened(const QString& path, const QString& title, const QString& author);
   void positionChanged(const QString& path, double progress);
@@ -167,6 +175,7 @@ class BookReader : public QObject {
   void onMetadataFinished();
   void onSearchHits(int generation, const QVariantList& hits, bool done);
   void onDefinitionFinished();
+  void onPreviewFinished();
 
  private:
   void requestPage(int spine, int page, float fraction);
@@ -175,6 +184,7 @@ class BookReader : public QObject {
   bool initEngine();
   bool applyFont();
   void relayout();
+  void refreshPreview();
   void scanFonts();
   void setWebChapter(int spine, double start);
   void loadBookInfo();
@@ -222,6 +232,11 @@ class BookReader : public QObject {
   QStringList m_dictionaries;  // StarDict base paths (no extension)
   bool m_dictionariesScanned;
   QFutureWatcher<QVariantMap>* m_dictionaryWatcher;
+  QFutureWatcher<QByteArray>* m_previewWatcher;
+  bool m_previewWanted;
+  bool m_previewPending;  // settings changed while a preview was rendering
+  QByteArray m_previewGray;
+  QVariant m_previewImage;
 };
 
 #endif

@@ -41,6 +41,25 @@ std::mutex g_tlsMutex;
 WOLFSSL_CTX* g_ctx = nullptr;
 std::string g_ctxCaFile;
 
+// The last TLS failure, for the app to show: which step failed and wolfSSL's
+// reason. Guarded by its own mutex because downloads run on worker threads.
+std::mutex g_tlsErrorMutex;
+int g_tlsErrorCode = 0;
+std::string g_tlsError;
+
+void setTlsError(int code, const std::string& text) {
+  fprintf(stderr, "[ERR] [HTTP] %s\n", text.c_str());
+  std::lock_guard<std::mutex> lock(g_tlsErrorMutex);
+  g_tlsErrorCode = code;
+  g_tlsError = text;
+}
+
+std::string wolfReason(int code) {
+  char text[WOLFSSL_MAX_ERROR_SZ];
+  wolfSSL_ERR_error_string_n(code, text, sizeof(text));
+  return std::to_string(code) + " " + text;
+}
+
 struct Url {
   bool tls = false;
   std::string host;
@@ -143,12 +162,16 @@ WOLFSSL_CTX* tlsContext(const char* caFile, int& err) {
   wolfSSL_Init();
   WOLFSSL_CTX* ctx = wolfSSL_CTX_new(wolfSSLv23_client_method());
   if (!ctx) {
-    fprintf(stderr, "[ERR] [HTTP] TLS context failed\n");
+    setTlsError(-1, "TLS setup failed");
     err = VAACHAK_HTTP_ERR_TLS;
     return nullptr;
   }
-  if (wolfSSL_CTX_load_verify_locations(ctx, caFile, nullptr) != WOLFSSL_SUCCESS) {
-    fprintf(stderr, "[ERR] [HTTP] Could not load CA bundle %s\n", caFile);
+  const int loaded = wolfSSL_CTX_load_verify_locations(ctx, caFile, nullptr);
+  if (loaded != WOLFSSL_SUCCESS) {
+    const bool missing = access(caFile, R_OK) != 0;
+    setTlsError(loaded,
+                std::string("Could not load the certificate list ") + caFile + ": " +
+                    (missing ? std::string("file missing (errno ") + std::to_string(errno) + ")" : wolfReason(loaded)));
     wolfSSL_CTX_free(ctx);
     err = VAACHAK_HTTP_ERR_TLS;
     return nullptr;
@@ -204,15 +227,17 @@ class Connection {
     WOLFSSL_CTX* ctx = tlsContext(caFile, err);
     if (!ctx) return err;
     m_ssl = wolfSSL_new(ctx);
-    if (!m_ssl) return VAACHAK_HTTP_ERR_TLS;
+    if (!m_ssl) {
+      // wolfSSL_new seeds its random generator here (/dev/urandom).
+      setTlsError(-1, "TLS session failed to start (random number source)");
+      return VAACHAK_HTTP_ERR_TLS;
+    }
     wolfSSL_UseSNI(m_ssl, WOLFSSL_SNI_HOST_NAME, url.host.data(), static_cast<unsigned short>(url.host.size()));
     wolfSSL_check_domain_name(m_ssl, url.host.c_str());
     wolfSSL_set_fd(m_ssl, m_fd);
     if (wolfSSL_connect(m_ssl) != WOLFSSL_SUCCESS) {
       const int code = wolfSSL_get_error(m_ssl, 0);
-      char text[WOLFSSL_MAX_ERROR_SZ];
-      wolfSSL_ERR_error_string_n(code, text, sizeof(text));
-      fprintf(stderr, "[ERR] [HTTP] TLS handshake with %s failed: %d %s\n", url.host.c_str(), code, text);
+      setTlsError(code, "TLS handshake with " + url.host + " failed: " + wolfReason(code));
       return VAACHAK_HTTP_ERR_TLS;
     }
     return 0;
@@ -348,6 +373,16 @@ int copyChunked(Connection& conn, FILE* out, Progress& p) {
 }
 
 }  // namespace
+
+extern "C" int vaachak_http_tls_error(char* out, size_t out_size) {
+  std::lock_guard<std::mutex> lock(g_tlsErrorMutex);
+  if (out && out_size > 0) {
+    const size_t n = g_tlsError.size() < out_size - 1 ? g_tlsError.size() : out_size - 1;
+    memcpy(out, g_tlsError.data(), n);
+    out[n] = '\0';
+  }
+  return g_tlsErrorCode;
+}
 
 extern "C" int vaachak_http_get(const char* url, const char* dest_path, const char* ca_file, volatile int* cancel,
                                 long long* received, long long* total) {

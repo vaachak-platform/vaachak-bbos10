@@ -42,7 +42,10 @@ that runs.
   - Search inside a book, footnote pop-ups, StarDict dictionary lookup
     (touch and hold a word), and TXT files (converted to EPUB once).
   - Catalogs: Project Gutenberg, Standard Ebooks, ManyBooks, Wikisource in
-    12 Indian languages, and personal OPDS catalogs.
+    12 Indian languages (each language lists its most read works, then the
+    rest A to Z, with search), and personal OPDS catalogs.
+  - Settings shows a sample page in the chosen font, size, spacing, margins
+    and theme.
 - [ ] Library index in SQLite (today: QSettings, fine for hundreds of books).
 - [ ] Collections.
 

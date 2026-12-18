@@ -150,6 +150,38 @@ BookReader::Job renderJob(Request req) {
   return job;
 }
 
+// Runs on a worker thread: the first page of the sample text under the
+// current settings. The sample ships as plain text and is converted once.
+QByteArray previewJob(QString txtPath, QString epubPath, int width, int height) {
+  QMutexLocker lock(&engineMutex());
+  QByteArray gray;
+  if (!QFile::exists(epubPath)) {
+    QDir().mkpath(QFileInfo(epubPath).absolutePath());
+    const QByteArray in = QFile::encodeName(txtPath);
+    const QByteArray out = QFile::encodeName(epubPath);
+    if (vaachak_txt_to_epub(in.constData(), out.constData(), "Preview") != VAACHAK_OK) {
+      std::fprintf(stderr, "[ERR] [APP] Could not prepare the settings preview\n");
+      return gray;
+    }
+  }
+  const QByteArray path = QFile::encodeName(epubPath);
+  int error = 0;
+  vaachak_book* book = vaachak_book_open(path.constData(), &error);
+  if (!book) {
+    std::fprintf(stderr, "[ERR] [APP] Could not open the settings preview (%d)\n", error);
+    return gray;
+  }
+  if (vaachak_book_page_count(book, 0) > 0) {
+    gray.resize(width * height);
+    if (vaachak_book_render_page(book, 0, 0, reinterpret_cast<uint8_t*>(gray.data()),
+                                 static_cast<size_t>(gray.size())) < 0) {
+      gray.clear();
+    }
+  }
+  vaachak_book_close(book);
+  return gray;
+}
+
 // Runs on a worker thread: title and author of each EPUB, one at a time so
 // page turns can take the engine in between.
 QVariantList metadataJob(QStringList paths) {
@@ -203,6 +235,9 @@ QVariant toImage(const QByteArray& gray, int width, int height, int theme) {
   return QVariant::fromValue(bb::cascades::Image(data));
 }
 
+// Rows of the sample page the preview shows: the top part, at full size.
+int previewHeight(int pageHeight) { return pageHeight * 2 / 5; }
+
 QString colorName(unsigned rgb) { return QString("#%1").arg(rgb, 6, 16, QLatin1Char('0')); }
 
 int clampIndex(int v, int max) { return v < 0 ? 0 : (v > max ? max : v); }
@@ -230,7 +265,10 @@ BookReader::BookReader(QObject* parent)
       m_searchGeneration(0),
       m_searching(false),
       m_dictionariesScanned(false),
-      m_dictionaryWatcher(new QFutureWatcher<QVariantMap>(this)) {
+      m_dictionaryWatcher(new QFutureWatcher<QVariantMap>(this)),
+      m_previewWatcher(new QFutureWatcher<QByteArray>(this)),
+      m_previewWanted(false),
+      m_previewPending(false) {
   QSettings settings;
   m_fontSize = clampIndex(settings.value("reader/fontSize", 2).toInt(), 3);
   m_lineSpacing = clampIndex(settings.value("reader/lineSpacing", 1).toInt(), 2);
@@ -244,11 +282,13 @@ BookReader::BookReader(QObject* parent)
   connect(m_watcher, SIGNAL(finished()), this, SLOT(onJobFinished()));
   connect(m_metadataWatcher, SIGNAL(finished()), this, SLOT(onMetadataFinished()));
   connect(m_dictionaryWatcher, SIGNAL(finished()), this, SLOT(onDefinitionFinished()));
+  connect(m_previewWatcher, SIGNAL(finished()), this, SLOT(onPreviewFinished()));
 }
 
 BookReader::~BookReader() {
   m_metadataWatcher->waitForFinished();
   m_dictionaryWatcher->waitForFinished();
+  m_previewWatcher->waitForFinished();
   close();
   vaachak_engine_shutdown();
 }
@@ -257,6 +297,7 @@ void BookReader::start(int width, int height) {
   m_width = width;
   m_height = height;
   initEngine();
+  refreshPreview();
 }
 
 bool BookReader::initEngine() {
@@ -547,7 +588,7 @@ void BookReader::requestPage(int spine, int page, float fraction) {
     setWebChapter(spine, fraction >= 0.0f ? fraction : (page < 0 ? -1.0 : 0.0));
     return;
   }
-  Request req = {m_book, QString(), QString(), spine, page, fraction, m_width, m_height};
+  Request req = {m_book, QString(), QString(), spine, page, fraction, m_width, m_height, QString()};
   m_watcher->setFuture(QtConcurrent::run(renderJob, req));
 }
 
@@ -801,6 +842,10 @@ void BookReader::applySettings(int fontSize, int lineSpacing, int margins, int t
       m_image = toImage(m_lastGray, m_width, m_height, m_theme);
       emit pageChanged();
     }
+    if (!m_previewGray.isEmpty()) {
+      m_previewImage = toImage(m_previewGray, m_width, previewHeight(m_height), m_theme);
+      emit previewChanged();
+    }
     return;
   }
   relayout();
@@ -815,6 +860,46 @@ void BookReader::relayout() {
   m_path.clear();
   initEngine();
   if (!path.isEmpty()) open(path);
+  refreshPreview();
+}
+
+void BookReader::startPreview() {
+  m_previewWanted = true;
+  refreshPreview();
+}
+
+void BookReader::stopPreview() {
+  m_previewWanted = false;
+  m_previewPending = false;
+  m_previewGray.clear();
+  m_previewImage = QVariant();
+  emit previewChanged();
+}
+
+void BookReader::refreshPreview() {
+  if (!m_previewWanted || !m_engineReady) return;
+  if (m_previewWatcher->isRunning()) {
+    m_previewPending = true;
+    return;
+  }
+  const QString txt = QDir::currentPath() + "/app/native/assets/preview/sample.txt";
+  const QString epub = QDir::currentPath() + "/data/preview/sample.epub";
+  m_previewWatcher->setFuture(QtConcurrent::run(previewJob, txt, epub, m_width, m_height));
+}
+
+void BookReader::onPreviewFinished() {
+  if (m_previewPending) {
+    m_previewPending = false;
+    refreshPreview();
+    return;
+  }
+  if (!m_previewWanted) return;
+  const QByteArray gray = m_previewWatcher->result();
+  if (gray.isEmpty()) return;
+  // The top of the page is enough to judge the type, at its real size.
+  m_previewGray = gray;
+  m_previewImage = toImage(m_previewGray, m_width, previewHeight(m_height), m_theme);
+  emit previewChanged();
 }
 
 void BookReader::readMetadata(const QStringList& paths) {

@@ -1,8 +1,10 @@
 import bb.cascades 1.3
 
-// Settings: reading defaults (the same controls as the reader's Text panel),
+// Settings: reading defaults with a live preview (the same controls as the reader's Text panel),
 // library folders, and about.
 Page {
+    onCreationCompleted: reader.startPreview()
+
     titleBar: TitleBar {
         title: qsTr("Settings")
     }
@@ -14,6 +16,15 @@ Page {
 
             Header {
                 title: qsTr("Reading")
+            }
+            // The top of a sample page in the chosen font, size, spacing,
+            // margins and theme, redrawn after every change below.
+            ImageView {
+                image: reader.previewImage
+                scalingMethod: ScalingMethod.AspectFit
+                horizontalAlignment: HorizontalAlignment.Fill
+                preferredHeight: displayHeight * 2 / 5
+                accessibility.name: qsTr("Preview of the reading page")
             }
             TextSettings {
                 followReader: true

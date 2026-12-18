@@ -158,6 +158,13 @@ VAACHAK_API int vaachak_http_get(const char* url, const char* dest_path, const c
                                  long long* received, long long* total);
 
 /*
+ * The most recent VAACHAK_HTTP_ERR_TLS failure: copies a one-line English
+ * description (the failed step and wolfSSL's reason) into out, truncated to
+ * out_size, and returns wolfSSL's error code (0 when none has failed yet).
+ */
+VAACHAK_API int vaachak_http_tls_error(char* out, size_t out_size);
+
+/*
  * Text of a laid-out page as UTF-8 (words joined by spaces, line-break
  * hyphens removed), truncated to out_size. Returns the bytes written.
  */

@@ -10,6 +10,8 @@ Page {
     property string title: ""
     property string search: ""
     property string nextUrl: ""
+    // The page's own list, shown again when the search field is cleared.
+    property string startUrl: ""
     property int requestId: 0
     property bool loading: false
     property bool appending: false
@@ -59,6 +61,9 @@ Page {
 
     function runSearch() {
         var url = catalog.searchUrl(feedPage.kind, feedPage.search, searchField.text);
+        if (url == "") {
+            url = feedPage.startUrl;
+        }
         if (url != "") {
             feedPage.load(url, false);
         }
@@ -67,7 +72,6 @@ Page {
     function open(item) {
         if (item.kind == "nav") {
             if (item.url == "") {
-                // A Wikisource language: its page starts at the search field.
                 feedPage.navPane.openFeed(item.feedKind, "", item.title, item.search, []);
             } else {
                 feedPage.navPane.openFeed(item.feedKind, item.url, item.title, item.search);
