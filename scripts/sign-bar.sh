@@ -31,8 +31,10 @@ cp "$KEYSTORE" "$STAGE/author.p12"
 
 tar -C "$STAGE" -cf - . | docker run --rm -i --platform linux/amd64 \
   -e BB10_STOREPASS -e KEYS="$KEYS" "$IMAGE" bash -c '
-    set -euo pipefail
+    set -eo pipefail
+    # The NDK environment script reads unset variables, so -u comes after it.
     source /home/admin/bin/bbndk/bbndk-env_10_3_1_995.sh >/dev/null
+    set -u
     umask 077 && mkdir -p /tmp/s && cd /tmp/s && tar xf -
     args=(-keystore author.p12 -storepass "$BB10_STOREPASS")
     [ -f bbidtoken.csk ] && args=(-bbidtoken bbidtoken.csk "${args[@]}")
