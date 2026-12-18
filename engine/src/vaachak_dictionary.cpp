@@ -44,7 +44,8 @@ extern "C" int vaachak_dictionary_lookup(const char* dict_base, const char* word
   const auto find = [&](const std::string& candidate) {
     bool stem = false;
     DictLocation found = Dictionary::locateWithStemVariantsIn(folder, candidate, &stem, callbacks);
-    if (!found.found && !found.readError && altForms) found = Dictionary::resolveAltFormIn(folder, candidate, callbacks);
+    if (!found.found && !found.readError && altForms)
+      found = Dictionary::resolveAltFormIn(folder, candidate, callbacks);
     return found;
   };
   DictLocation location = find(cleaned);

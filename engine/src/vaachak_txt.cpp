@@ -178,10 +178,10 @@ class ZipWriter {
     e.crc = crc32(data);
     e.size = static_cast<uint32_t>(data.size());
     u32(0x04034b50);
-    u16(10);  // version needed
-    u16(0);   // flags
-    u16(0);   // stored
-    u16(0);   // time
+    u16(10);    // version needed
+    u16(0);     // flags
+    u16(0);     // stored
+    u16(0);     // time
     u16(0x21);  // date: 1980-01-01
     u32(e.crc);
     u32(e.size);
@@ -365,11 +365,10 @@ extern "C" int vaachak_txt_to_epub(const char* txt_path, const char* epub_path, 
     snprintf(name, sizeof(name), "c%04u.xhtml", static_cast<unsigned>(i + 1));
     char id[16];
     snprintf(id, sizeof(id), "c%04u", static_cast<unsigned>(i + 1));
-    zip.add(std::string("OEBPS/") + name,
-            std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n"
-                        "<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"") +
-                language + "\" xml:lang=\"" + language + "\"><head><title>" + t + "</title></head><body>\n" +
-                chapters[i].body + "</body></html>\n");
+    zip.add(std::string("OEBPS/") + name, std::string("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n"
+                                                      "<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"") +
+                                              language + "\" xml:lang=\"" + language + "\"><head><title>" + t +
+                                              "</title></head><body>\n" + chapters[i].body + "</body></html>\n");
     manifest += std::string("<item id=\"") + id + "\" href=\"" + name + "\" media-type=\"application/xhtml+xml\"/>";
     spine += std::string("<itemref idref=\"") + id + "\"/>";
     const std::string label = chapters[i].title.empty() ? (i == 0 ? bookTitle : std::string()) : chapters[i].title;
