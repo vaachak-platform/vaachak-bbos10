@@ -37,7 +37,9 @@ if(VAACHAK_BUNDLED_WOLFSSL)
   set(WOLFSSL_CURVE25519 yes CACHE STRING "" FORCE)
   set(WOLFSSL_PKCS12 yes CACHE STRING "" FORCE)
   set(WOLFSSL_OPENSSLEXTRA no CACHE STRING "" FORCE)
-  set(WOLFSSL_TLS13 no CACHE STRING "" FORCE)
+  # Catalog downloads: TLS 1.2/1.3 with SNI (vaachak_http.cpp).
+  set(WOLFSSL_TLS13 yes CACHE STRING "" FORCE)
+  set(WOLFSSL_SNI yes CACHE STRING "" FORCE)
   # wolfSSL builds with -Werror; newer compilers warn in its TLS code.
   string(APPEND CMAKE_C_FLAGS " -Wno-error")
   add_subdirectory(${VAACHAK_WOLFSSL_DIR} ${CMAKE_CURRENT_BINARY_DIR}/wolfssl EXCLUDE_FROM_ALL)
@@ -108,6 +110,33 @@ if(VAACHAK_BB10_COMPAT)
   endforeach()
 endif()
 
+# Images: sticky's DirectPixelWriter indexes the framebuffer with a uint16_t,
+# which fits its 800x480 panel (48,000 bytes) but wraps on 720x1280
+# (115,200 bytes), so pictures landed in the wrong place. Build from a copy of
+# the converters folder with that index widened to size_t. The whole folder is
+# copied because the converters include the header from their own directory.
+set(CONVERTERS_SRC ${STICKY}/lib/Epub/Epub/converters)
+set(CONVERTERS_ROOT ${CMAKE_CURRENT_BINARY_DIR}/converters-fix)
+set(CONVERTERS_DIR ${CONVERTERS_ROOT}/Epub/converters)
+file(GLOB converter_files ${CONVERTERS_SRC}/*)
+file(MAKE_DIRECTORY ${CONVERTERS_DIR})
+foreach(f ${converter_files})
+  get_filename_component(name ${f} NAME)
+  configure_file(${f} ${CONVERTERS_DIR}/${name} COPYONLY)
+  if(name MATCHES "\\.cpp$")
+    list(REMOVE_ITEM ENGINE_SOURCES ${f})
+    list(APPEND ENGINE_SOURCES ${CONVERTERS_DIR}/${name})
+  endif()
+endforeach()
+file(READ ${CONVERTERS_DIR}/DirectPixelWriter.h dpw)
+set(dpw_old "const uint16_t byteIndex = static_cast<uint16_t>(")
+string(FIND "${dpw}" "${dpw_old}" dpw_at)
+if(dpw_at EQUAL -1)
+  message(FATAL_ERROR "DirectPixelWriter.h changed upstream; re-check the framebuffer index width")
+endif()
+string(REPLACE "${dpw_old}" "const size_t byteIndex = static_cast<size_t>(" dpw "${dpw}")
+file(WRITE ${CONVERTERS_DIR}/DirectPixelWriter.h "${dpw}")
+
 # GIF decoding needs bitbank2/AnimatedGIF plus sticky's patch script; it is
 # out of scope for the first engine spike (see docs/roadmap.md).
 list(FILTER ENGINE_SOURCES EXCLUDE REGEX "Gif(ToFramebuffer|ToBmp)Converter\\.cpp$")
@@ -140,6 +169,24 @@ endif()
 set(DECODER_SOURCES ${JPEGDEC_DIR}/src/JPEGDEC.cpp ${VAACHAK_PNGDEC_DIR}/src/PNGdec.cpp)
 file(GLOB PNGDEC_ZLIB ${VAACHAK_PNGDEC_DIR}/src/*.c)
 list(APPEND DECODER_SOURCES ${PNGDEC_ZLIB})
+# PNGdec's zlib and JPEGDEC read and write through unaligned pointers, but
+# only on 64-bit hosts (their ALLOWS_UNALIGNED tests); the 32-bit ARM device
+# build takes the byte-by-byte paths. Keep the host sanitizer build from
+# failing on that deliberate, host-only shortcut.
+if(CMAKE_C_FLAGS MATCHES "sanitize")
+  set_source_files_properties(${PNGDEC_ZLIB} PROPERTIES COMPILE_OPTIONS "-fno-sanitize=alignment")
+  # JPEGDEC's Huffman table builder also tests (cc >> (bits - 5)) for code
+  # lengths under 5, a negative shift whose result it never uses there.
+  set_source_files_properties(${JPEGDEC_DIR}/src/JPEGDEC.cpp PROPERTIES COMPILE_OPTIONS
+                              "-fno-sanitize=alignment,shift")
+endif()
+
+# Scalable TTF/OTF fonts: sticky's HalScalableFont adapter over the SDK's
+# FreeType engine (FreeInkFont, with its vendored FreeType). The BB10 app
+# points it at the phone's own fonts, such as Slate Pro.
+set(FREEINKFONT ${SDK}/libs/font/FreeInkFont)
+file(GLOB FONT_SOURCES ${FREEINKFONT}/src/*.c ${FREEINKFONT}/src/*.cpp ${FREEINKFONT}/src/freetype/*.c)
+list(APPEND FONT_SOURCES ${STICKY}/lib/ScalableFont/HalScalableFont.cpp)
 
 # POSIX shims from crossink-simulator: storage, ESP/Serial globals, decoders.
 set(SIM_SOURCES
@@ -155,11 +202,18 @@ endif()
 add_library(vaachak_engine ${_engine_kind}
   ${ENGINE_SOURCES} ${EXPAT_SOURCES} ${MINIZ_SOURCES} ${UZLIB_SOURCES}
   ${SIM_SOURCES} ${DECODER_SOURCES} ${I18N_OUT}
-  ${CP_SOURCES}
+  ${CP_SOURCES} ${FONT_SOURCES}
   src/port_globals.cpp
   src/gif_unsupported.cpp
-  src/vaachak_engine.cpp)
+  src/vaachak_engine.cpp
+  src/vaachak_http.cpp
+  src/vaachak_dictionary.cpp
+  src/vaachak_txt.cpp
+  ${STICKY}/src/util/Dictionary.cpp
+  ${STICKY}/src/util/DictZip.cpp)
 
+# The patched converters must shadow sticky's copies, so they come first.
+target_include_directories(vaachak_engine BEFORE PRIVATE ${CONVERTERS_ROOT})
 target_include_directories(vaachak_engine
   PUBLIC include
   PRIVATE
@@ -195,7 +249,15 @@ foreach(dir ${SDK_LIB_DIRS})
   endforeach()
 endforeach()
 
+target_include_directories(vaachak_engine PRIVATE ${STICKY}/lib/ScalableFont
+  ${FREEINKFONT}/third_party/freetype/include ${FREEINKFONT}/third_party/stb)
 target_compile_definitions(vaachak_engine PRIVATE
+  CROSSINK_SCALABLE_FONTS=1
+  # FreeType modules, as in sticky's platformio.ini (hinting, 1-bit coverage, CFF/OTF).
+  FREEINK_FONT_ENABLE_AUTOHINT=1
+  FREEINK_FONT_ENABLE_NATIVE_HINTING=1
+  FREEINK_FONT_ENABLE_MONOCHROME=1
+  FREEINK_FONT_ENABLE_CFF=1
   SIMULATOR=1
   VAACHAK_BB10=1
   CROSSINK_APP_CAP_TOUCH=1
@@ -212,6 +274,9 @@ target_compile_definitions(vaachak_engine PRIVATE
   # Engine errors and info go to stderr, which the app sends to
   # documents/vaachak-leisure-log.txt. Without ENABLE_SERIAL_LOG every
   # LOG_* call compiles to nothing. Level 1 = errors + info (no debug noise).
+  # As in sticky's platformio.ini: PNG scanlines up to 2048 px wide (the
+  # library default stops at 320 px and fails book illustrations).
+  PNG_MAX_BUFFERED_PIXELS=16416
   ENABLE_SERIAL_LOG=1
   LOG_LEVEL=1
   CROSSPOINT_SIM_USE_NATIVE_DECODERS=1
@@ -227,6 +292,10 @@ if(VAACHAK_BB10_COMPAT)
   target_sources(vaachak_engine PRIVATE src/libstdcxx_compat.cpp)
 endif()
 target_link_libraries(vaachak_engine PUBLIC ${WOLFSSL_LINK})
+if(CMAKE_SYSTEM_NAME STREQUAL "QNX")
+  # getaddrinfo and the BSD socket calls live in libsocket on QNX.
+  target_link_libraries(vaachak_engine PRIVATE socket)
+endif()
 set_target_properties(vaachak_engine PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(VAACHAK_ENGINE_SHARED)
   # Hide every C++ symbol (engine, libstdc++, wolfSSL) so the GCC 9 runtime

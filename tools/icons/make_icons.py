@@ -3,7 +3,7 @@
 
 BB10 tints action-bar icons itself, so they are plain white on transparent.
 Run after changing a shape:  python3 tools/icons/make_icons.py
-Writes app/assets/images/ic_*.png and tab_collections.png.
+Writes app/assets/images/ic_*.png, tab_collections.png and tab_catalog.png.
 """
 from pathlib import Path
 
@@ -102,6 +102,25 @@ def icons():
     line(d, [(10, 4), (14, 4), (14, 20), (10, 20)])
     line(d, [(15.5, 4.5), (19.3, 3.6), (22, 19), (18.4, 19.8), (15.5, 4.5)])
     save(img, "tab_collections.png")
+
+    img, d = canvas()
+    d.ellipse(p(3, 3, 21, 21), outline="white", width=W)
+    d.ellipse(p(8, 3, 16, 21), outline="white", width=W)
+    line(d, [(3.5, 12), (20.5, 12)])
+    save(img, "tab_catalog.png")
+
+    img, d = canvas(); line(d, [(12, 4), (12, 20)]); line(d, [(4, 12), (20, 12)]); save(img, "ic_add.png")
+
+    img, d = canvas(); line(d, [(6, 6), (18, 18)]); line(d, [(18, 6), (6, 18)]); save(img, "ic_cancel.png")
+
+    img, d = canvas()
+    line(d, [(12, 3.5), (12, 15)]); line(d, [(7, 10.5), (12, 15.5), (17, 10.5)])
+    line(d, [(4, 15), (4, 20), (20, 20), (20, 15)])
+    save(img, "ic_download.png")
+
+    img, d = canvas()
+    line(d, [(3, 6), (3, 19), (21, 19), (21, 8), (11, 8), (9, 5.5), (3, 5.5), (3, 6)])
+    save(img, "ic_folder.png")
 
 
 if __name__ == "__main__":

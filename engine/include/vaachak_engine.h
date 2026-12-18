@@ -57,6 +57,16 @@ typedef struct vaachak_layout {
 VAACHAK_API int vaachak_engine_init(const char* storage_root, const char* cache_dir, const vaachak_layout* layout);
 VAACHAK_API void vaachak_engine_shutdown(void);
 
+/*
+ * Reading font: TTF/OTF files rendered with FreeType. Call after
+ * vaachak_engine_init with no book open; the choice survives later inits.
+ * Pages cannot be laid out until a font is set. bold, italic and
+ * bold_italic may be NULL (missing styles use the regular face). Paths are
+ * logical paths under storage_root, like book paths.
+ */
+VAACHAK_API int vaachak_engine_set_font(const char* regular, const char* bold, const char* italic,
+                                        const char* bold_italic);
+
 /* path is a logical path under storage_root, e.g. "/books/alice.epub". */
 VAACHAK_API vaachak_book* vaachak_book_open(const char* path, int* error_out);
 VAACHAK_API void vaachak_book_close(vaachak_book* book);
@@ -65,6 +75,18 @@ VAACHAK_API void vaachak_book_close(vaachak_book* book);
 VAACHAK_API const char* vaachak_book_title(const vaachak_book* book);
 VAACHAK_API const char* vaachak_book_author(const vaachak_book* book);
 VAACHAK_API int vaachak_book_spine_count(const vaachak_book* book);
+
+/* dc:language from the OPF, e.g. "hi" or "en-GB"; "" when missing. */
+VAACHAK_API const char* vaachak_book_language(const vaachak_book* book);
+
+/* The spine item's path inside the EPUB (zip), e.g. "OEBPS/text/ch1.xhtml".
+ * Valid until the next call on this book. */
+VAACHAK_API const char* vaachak_book_spine_href(vaachak_book* book, int spine_index);
+
+/* Extracts every file of the EPUB under dest_dir (a logical path), keeping
+ * the zip's folder structure. Used to show a book in a web view, which
+ * shapes scripts the page engine cannot (Devanagari, Gujarati, ...). */
+VAACHAK_API int vaachak_book_extract_all(vaachak_book* book, const char* dest_dir);
 
 /* Lays out the chapter if needed (cached on disk), returns its page count. */
 VAACHAK_API int vaachak_book_page_count(vaachak_book* book, int spine_index);
@@ -114,6 +136,90 @@ VAACHAK_API int vaachak_read_metadata(const char* path, char* title_out, size_t 
 
 /* Size of the EPUB's text content in bytes, for "time left" estimates. */
 VAACHAK_API size_t vaachak_book_size(const vaachak_book* book);
+
+/*
+ * Downloads (catalogs). HTTP/1.1 over wolfSSL with the CA bundle in ca_file
+ * (PEM). Follows redirects and writes the final response body to dest_path
+ * (an absolute path; written to dest_path.part first). Returns the final HTTP
+ * status, or a negative VAACHAK_HTTP_ERR_* code. Blocking: call it on a worker
+ * thread. Setting *cancel non-zero stops it; received and total (-1 when
+ * unknown) report progress. Any of cancel, received and total may be NULL.
+ */
+#define VAACHAK_HTTP_ERR_URL (-1)
+#define VAACHAK_HTTP_ERR_DNS (-2)
+#define VAACHAK_HTTP_ERR_CONNECT (-3)
+#define VAACHAK_HTTP_ERR_TLS (-4)
+#define VAACHAK_HTTP_ERR_IO (-5)
+#define VAACHAK_HTTP_ERR_PROTOCOL (-6)
+#define VAACHAK_HTTP_ERR_WRITE (-7)
+#define VAACHAK_HTTP_ERR_CANCELLED (-8)
+#define VAACHAK_HTTP_ERR_REDIRECTS (-9)
+VAACHAK_API int vaachak_http_get(const char* url, const char* dest_path, const char* ca_file, volatile int* cancel,
+                                 long long* received, long long* total);
+
+/*
+ * Text of a laid-out page as UTF-8 (words joined by spaces, line-break
+ * hyphens removed), truncated to out_size. Returns the bytes written.
+ */
+VAACHAK_API int vaachak_book_page_text(vaachak_book* book, int spine_index, int page_index, char* out, size_t out_size);
+
+/* One match of vaachak_book_search_spine. */
+typedef struct vaachak_search_hit {
+  int page;          /* page in the chapter */
+  char snippet[240]; /* the match with some text around it, UTF-8 */
+  int match_start;   /* byte offset of the match in snippet */
+  int match_length;  /* its length in bytes */
+} vaachak_search_hit;
+
+/*
+ * Finds query in one chapter (case-insensitive for ASCII letters, curly and
+ * straight quotes alike), laying it out first if needed. Fills up to
+ * max_hits hits in page order and returns how many, or a negative error.
+ */
+VAACHAK_API int vaachak_book_search_spine(vaachak_book* book, int spine_index, const char* query,
+                                          vaachak_search_hit* hits, int max_hits);
+
+/* What a touch on a page landed on. */
+typedef struct vaachak_hit {
+  char word[128];  /* the word under the finger, punctuation trimmed */
+  int link;        /* 1 when the word is a link to a note */
+  int link_spine;  /* the chapter the link points to, or -1 */
+  char label[32];  /* the note's marker, e.g. "12" */
+  char note[2048]; /* the note's text when it could be found, else "" */
+} vaachak_hit;
+
+/*
+ * Hit-tests a touch at (x, y) in page pixels on a rendered page. Returns 1
+ * when it landed on (or next to) a word and fills out, 0 when it hit no
+ * text, or a negative error.
+ */
+VAACHAK_API int vaachak_book_hit(vaachak_book* book, int spine_index, int page_index, int x, int y, vaachak_hit* out);
+
+/*
+ * StarDict dictionary lookup. dict_base is the dictionary's path without
+ * extension (".../Webster/webster" for webster.ifo/.idx/.dict[.dz]), as a
+ * logical path under storage_root. Tries the word as given, its stems
+ * (e.g. "running" -> "run") and the .syn alternate forms. Writes the
+ * matched headword and the definition (HTML when *is_html is set, else
+ * plain text). Returns the definition's length, 0 when not found, or a
+ * negative error. Needs vaachak_engine_init.
+ */
+VAACHAK_API int vaachak_dictionary_lookup(const char* dict_base, const char* word, char* headword_out,
+                                          size_t headword_size, char* definition_out, size_t definition_size,
+                                          int* is_html);
+
+/* The dictionary's name from its .ifo, or "" when it has none. */
+VAACHAK_API int vaachak_dictionary_name(const char* dict_base, char* name_out, size_t name_size);
+
+/*
+ * Converts a plain-text book to an EPUB so it reads like any other: the
+ * text's encoding (UTF-8, UTF-16 or Windows-1252) is detected, blank lines
+ * (or, failing those, line breaks) separate paragraphs, lines such as
+ * "Chapter 3" start chapters, and the language follows the script (Indian
+ * scripts read in the web view). Paths are real file paths. Returns
+ * VAACHAK_OK or an error.
+ */
+VAACHAK_API int vaachak_txt_to_epub(const char* txt_path, const char* epub_path, const char* title);
 
 VAACHAK_API const char* vaachak_engine_version(void);
 

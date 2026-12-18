@@ -6,12 +6,14 @@ SOURCES += \
     $$quote($$BASEDIR/src/main.cpp) \
     $$quote($$BASEDIR/src/applicationui.cpp) \
     $$quote($$BASEDIR/src/librarymodel.cpp) \
-    $$quote($$BASEDIR/src/bookreader.cpp)
+    $$quote($$BASEDIR/src/bookreader.cpp) \
+    $$quote($$BASEDIR/src/catalog.cpp)
 
 HEADERS += \
     $$quote($$BASEDIR/src/applicationui.hpp) \
     $$quote($$BASEDIR/src/librarymodel.hpp) \
     $$quote($$BASEDIR/src/bookreader.hpp) \
+    $$quote($$BASEDIR/src/catalog.hpp) \
     $$quote($$BASEDIR/src/logfile.hpp) \
     $$quote($$BASEDIR/src/enginelock.hpp)
 
@@ -24,7 +26,11 @@ OTHER_FILES += \
     $$quote($$BASEDIR/assets/ContentsSheet.qml) \
     $$quote($$BASEDIR/assets/BookmarksSheet.qml) \
     $$quote($$BASEDIR/assets/TextSettings.qml) \
-    $$quote($$BASEDIR/assets/SettingsTab.qml)
+    $$quote($$BASEDIR/assets/SettingsTab.qml) \
+    $$quote($$BASEDIR/assets/CatalogTab.qml) \
+    $$quote($$BASEDIR/assets/CatalogFeedPage.qml) \
+    $$quote($$BASEDIR/assets/AddCatalogSheet.qml) \
+    $$quote($$BASEDIR/assets/SearchSheet.qml)
 
 INCLUDEPATH += $$quote($$BASEDIR/src)
 

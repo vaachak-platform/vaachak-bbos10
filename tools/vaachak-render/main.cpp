@@ -3,21 +3,58 @@
 //
 //   vaachak-render <storage_root> </logical/book.epub> <spine> <page> <out.pgm>
 //
+//   vaachak-render --txt <in.txt> <out.epub> <title>     convert a text file
+//   vaachak-render --dict <storage_root> <dict_base> <word>  look up a word
+//
+// With a book, VAACHAK_SEARCH=<text> searches every chapter, VAACHAK_HITS=1
+// prints the word at a grid of touch points on the page, and
+// VAACHAK_PAGE_TEXT=1 prints the page's text.
+//
 // Exit codes: 0 rendered (or the chapter is empty), 1 error, 2 usage,
 // 3 spine index past the end of the book (lets scripts walk every chapter).
 #include <vaachak_engine.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 int main(int argc, char** argv) {
+  if (argc == 5 && std::string(argv[1]) == "--txt") {
+    const int rc = vaachak_txt_to_epub(argv[2], argv[3], argv[4]);
+    std::printf("txt to epub: %d\n", rc);
+    return rc == VAACHAK_OK ? 0 : 1;
+  }
+  if (argc == 5 && std::string(argv[1]) == "--dict") {
+    vaachak_layout dictLayout{720, 1280, 48, 1, 1};
+    if (vaachak_engine_init(argv[2], nullptr, &dictLayout) != VAACHAK_OK) return 1;
+    char name[128];
+    vaachak_dictionary_name(argv[3], name, sizeof name);
+    char headword[128];
+    std::vector<char> definition(16384);
+    int html = 0;
+    const int n = vaachak_dictionary_lookup(argv[3], argv[4], headword, sizeof headword, definition.data(),
+                                            definition.size(), &html);
+    std::printf("dictionary: %s\nlookup %s: %d (html %d) headword %s\n%.400s\n", name, argv[4], n, html, headword,
+                n > 0 ? definition.data() : "");
+    vaachak_engine_shutdown();
+    return n > 0 ? 0 : 1;
+  }
   if (argc != 6) {
     std::fprintf(stderr, "usage: %s <storage_root> </book.epub> <spine> <page> <out.pgm>\n", argv[0]);
     return 2;
   }
   vaachak_layout layout{720, 1280, 48, 1, 1};  // BlackBerry Leap, portrait
   if (vaachak_engine_init(argv[1], nullptr, &layout) != VAACHAK_OK) return 1;
+  // Reading font: VAACHAK_FONT_DIR/{regular,bold,italic,bolditalic}.ttf under
+  // the storage root, default /fonts.
+  const char* fontDir = std::getenv("VAACHAK_FONT_DIR");
+  const std::string dir = fontDir ? fontDir : "/fonts";
+  const std::string faces[4] = {dir + "/regular.ttf", dir + "/bold.ttf", dir + "/italic.ttf", dir + "/bolditalic.ttf"};
+  if (vaachak_engine_set_font(faces[0].c_str(), faces[1].c_str(), faces[2].c_str(), faces[3].c_str()) != VAACHAK_OK) {
+    std::fprintf(stderr, "no reading font at %s/regular.ttf under the storage root\n", dir.c_str());
+    return 1;
+  }
 
   // Close the book and engine on every return so leak checkers stay quiet.
   struct Session {
@@ -44,6 +81,10 @@ int main(int argc, char** argv) {
   const int page = std::atoi(argv[4]);
   std::printf("title: %s\nauthor: %s\nspine items: %d\n", vaachak_book_title(book), vaachak_book_author(book),
               vaachak_book_spine_count(book));
+  std::printf("language: %s\nfirst spine item: %s\n", vaachak_book_language(book), vaachak_book_spine_href(book, 0));
+  if (const char* extract = std::getenv("VAACHAK_EXTRACT_DIR")) {
+    std::printf("extract to %s: %d\n", extract, vaachak_book_extract_all(book, extract));
+  }
   const int toc = vaachak_book_toc_count(book);
   std::printf("toc entries: %d\n", toc);
   for (int i = 0; i < toc && i < 3; ++i) {
@@ -76,5 +117,55 @@ int main(int argc, char** argv) {
   std::fwrite(gray.data(), 1, gray.size(), f);
   std::fclose(f);
   std::printf("wrote %s\n", argv[5]);
+
+  if (std::getenv("VAACHAK_PAGE_TEXT")) {
+    std::vector<char> text(8192);
+    vaachak_book_page_text(book, spine, page, text.data(), text.size());
+    std::printf("page text: %s\n", text.data());
+  }
+  if (std::getenv("VAACHAK_HITS")) {
+    // VAACHAK_HITS=x,y;x,y... tests those points; any other value, a grid.
+    std::vector<std::pair<int, int>> points;
+    const std::string spec = std::getenv("VAACHAK_HITS");
+    for (size_t at = 0; at < spec.size();) {
+      int x = 0;
+      int y = 0;
+      if (std::sscanf(spec.c_str() + at, "%d,%d", &x, &y) == 2) points.push_back({x, y});
+      const size_t next = spec.find(';', at);
+      at = next == std::string::npos ? spec.size() : next + 1;
+    }
+    if (points.empty()) {
+      for (int y = 60; y < layout.page_height; y += 120) {
+        for (int x = 60; x < layout.page_width; x += 200) points.push_back({x, y});
+      }
+    }
+    vaachak_hit hit;
+    for (const auto& point : points) {
+      {
+        const int x = point.first;
+        const int y = point.second;
+        if (vaachak_book_hit(book, spine, page, x, y, &hit) == 1) {
+          std::printf("hit %d,%d: '%s'%s%s%s%s\n", x, y, hit.word, hit.link ? " link to note " : "", hit.label,
+                      hit.note[0] ? ": " : "", hit.note);
+        }
+      }
+    }
+  }
+  if (const char* query = std::getenv("VAACHAK_SEARCH")) {
+    vaachak_search_hit hits[8];
+    int total = 0;
+    for (int s = 0; s < vaachak_book_spine_count(book); ++s) {
+      const int n = vaachak_book_search_spine(book, s, query, hits, 8);
+      if (n < 0) {
+        std::printf("search spine %d failed: %d\n", s, n);
+        continue;
+      }
+      for (int i = 0; i < n && total < 6; ++i, ++total) {
+        std::printf("search %s: spine %d page %d [%.*s] %s\n", query, s, hits[i].page, hits[i].match_length,
+                    hits[i].snippet + hits[i].match_start, hits[i].snippet);
+      }
+      if (n > 0 && total >= 6) break;
+    }
+  }
   return 0;
 }

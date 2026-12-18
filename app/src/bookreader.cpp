@@ -2,8 +2,12 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QMutexLocker>
+#include <QRegExp>
 #include <QSettings>
+#include <QUrl>
+#include <QVector>
 #include <QtConcurrentRun>
 #include <bb/ImageData>
 #include <bb/PixelFormat>
@@ -29,12 +33,48 @@ const double kBytesPerMinute = 2500.0;
 struct Request {
   vaachak_book* book;
   QString openPath;  // open this first when book is 0
+  QString webDir;    // where to extract the book if it needs web mode
   int spine;
   int page;        // -1 = last page of the chapter
   float fraction;  // >= 0: pick the page at this fraction of the chapter
   int width;
   int height;
+  QString txtPath;  // a plain-text book; openPath is its converted EPUB
 };
+
+// StarDict dictionaries: each folder below these that holds an .ifo.
+const char* const kDictionaryRoots[] = {"/accounts/1000/shared/documents/Dictionaries",
+                                        "/accounts/1000/shared/misc/Dictionaries",
+                                        "/accounts/1000/removable/sdcard/Dictionaries"};
+const int kMaxSearchResults = 300;
+
+// Scripts the page engine cannot shape (it draws one glyph per character):
+// the Indian languages Vaachak Leisure reads, as BCP 47 primary subtags.
+bool needsWebMode(const QString& language) {
+  static const char* const kCodes[] = {"hi", "mr", "sa", "gu", "bn", "ta",  "te",  "kn", "ml",
+                                       "pa", "or", "ne", "as", "si", "kok", "mai", "bho"};
+  const QString primary = language.section('-', 0, 0).section('_', 0, 0).trimmed().toLower();
+  for (unsigned i = 0; i < sizeof(kCodes) / sizeof(kCodes[0]); ++i) {
+    if (primary == QLatin1String(kCodes[i])) return true;
+  }
+  return false;
+}
+
+// Qt 4.8 has no QDir::removeRecursively.
+void removeTree(const QString& path) {
+  QDir dir(path);
+  if (!dir.exists()) return;
+  const QFileInfoList entries =
+      dir.entryInfoList(QDir::NoDotAndDotDot | QDir::AllEntries | QDir::Hidden | QDir::System);
+  for (int i = 0; i < entries.size(); ++i) {
+    if (entries.at(i).isDir() && !entries.at(i).isSymLink()) {
+      removeTree(entries.at(i).absoluteFilePath());
+    } else {
+      QFile::remove(entries.at(i).absoluteFilePath());
+    }
+  }
+  QDir().rmdir(path);
+}
 
 // Runs on a worker thread.
 BookReader::Job renderJob(Request req) {
@@ -47,13 +87,47 @@ BookReader::Job renderJob(Request req) {
   job.pageCount = 0;
   job.rc = 0;
   job.progress = 0.0f;
+  job.web = false;
   vaachak_book* book = req.book;
+  if (!book && !req.txtPath.isEmpty()) {
+    // Plain text reads through a converted EPUB, made again when the file changes.
+    const QFileInfo txt(req.txtPath);
+    const QFileInfo epub(req.openPath);
+    if (!epub.exists() || epub.lastModified() < txt.lastModified()) {
+      QDir().mkpath(epub.absolutePath());
+      const QByteArray in = QFile::encodeName(req.txtPath);
+      const QByteArray out = QFile::encodeName(req.openPath);
+      const QByteArray title = txt.completeBaseName().toUtf8();
+      job.openError = vaachak_txt_to_epub(in.constData(), out.constData(), title.constData());
+      if (job.openError != VAACHAK_OK) {
+        job.rc = job.openError;
+        return job;
+      }
+    }
+  }
   if (!book) {
     const QByteArray path = req.openPath.toUtf8();
     book = vaachak_book_open(path.constData(), &job.openError);
     job.opened = book;
     if (!book) {
       job.rc = job.openError;
+      return job;
+    }
+    if (needsWebMode(QString::fromUtf8(vaachak_book_language(book)))) {
+      // Extract once; the marker is written only after a complete extraction.
+      const QString marker = req.webDir + "/.complete";
+      if (!QFile::exists(marker)) {
+        removeTree(req.webDir);
+        QDir().mkpath(req.webDir);
+        const QByteArray dir = req.webDir.toUtf8();
+        job.rc = vaachak_book_extract_all(book, dir.constData());
+        if (job.rc != VAACHAK_OK) return job;
+        QFile done(marker);
+        done.open(QIODevice::WriteOnly);
+      }
+      job.web = true;
+      job.webDir = req.webDir;
+      job.rc = VAACHAK_OK;
       return job;
     }
   }
@@ -151,19 +225,30 @@ BookReader::BookReader(QObject* parent)
       m_height(0),
       m_engineReady(false),
       m_watcher(new QFutureWatcher<Job>(this)),
-      m_metadataWatcher(new QFutureWatcher<QVariantList>(this)) {
+      m_metadataWatcher(new QFutureWatcher<QVariantList>(this)),
+      m_searchCancel(0),
+      m_searchGeneration(0),
+      m_searching(false),
+      m_dictionariesScanned(false),
+      m_dictionaryWatcher(new QFutureWatcher<QVariantMap>(this)) {
   QSettings settings;
   m_fontSize = clampIndex(settings.value("reader/fontSize", 2).toInt(), 3);
   m_lineSpacing = clampIndex(settings.value("reader/lineSpacing", 1).toInt(), 2);
   m_margins = clampIndex(settings.value("reader/margins", 1).toInt(), 2);
   m_theme = clampIndex(settings.value("reader/theme", 0).toInt(), 2);
   m_hyphenation = settings.value("reader/hyphenation", true).toBool();
+  m_fontName = settings.value("reader/fontFamily", QLatin1String("Slate Pro")).toString();
+  m_webMode = false;
+  m_webStart = 0.0;
+  scanFonts();
   connect(m_watcher, SIGNAL(finished()), this, SLOT(onJobFinished()));
   connect(m_metadataWatcher, SIGNAL(finished()), this, SLOT(onMetadataFinished()));
+  connect(m_dictionaryWatcher, SIGNAL(finished()), this, SLOT(onDefinitionFinished()));
 }
 
 BookReader::~BookReader() {
   m_metadataWatcher->waitForFinished();
+  m_dictionaryWatcher->waitForFinished();
   close();
   vaachak_engine_shutdown();
 }
@@ -188,8 +273,116 @@ bool BookReader::initEngine() {
   layout.line_spacing = kLineSpacing[m_lineSpacing];
   const QByteArray cacheUtf8 = cache.toUtf8();
   QMutexLocker lock(&engineMutex());
-  m_engineReady = vaachak_engine_init("/", cacheUtf8.constData(), &layout) == VAACHAK_OK;
+  m_engineReady = vaachak_engine_init("/", cacheUtf8.constData(), &layout) == VAACHAK_OK && applyFont();
   return m_engineReady;
+}
+
+namespace {
+
+const char kSystemFonts[] = "/usr/fonts/font_repository/";
+const char kUserFonts[] = "/accounts/1000/shared/documents/Fonts";
+
+// BB10's own font files: family name, then regular, bold, italic, bold italic.
+const char* const kSystemFamilies[][5] = {
+    {"Slate Pro", "monotype/SlatePro.ttf", "monotype/SlatePro-Bold.ttf", "monotype/SlatePro-Italic.ttf",
+     "monotype/SlatePro-BoldItalic.ttf"},
+    {"Georgia", "monotype/georgia.ttf", "monotype/georgiab.ttf", "monotype/georgiai.ttf", "monotype/georgiaz.ttf"},
+    {"DejaVu Serif", "dejavu/DejaVuSerif.ttf", "dejavu/DejaVuSerif-Bold.ttf", "dejavu/DejaVuSerif-Italic.ttf",
+     "dejavu/DejaVuSerif-BoldItalic.ttf"},
+    {"DejaVu Sans", "dejavu/DejaVuSans.ttf", "dejavu/DejaVuSans-Bold.ttf", "dejavu/DejaVuSans-Oblique.ttf",
+     "dejavu/DejaVuSans-BoldOblique.ttf"},
+    {"Arial", "monotype/arial.ttf", "monotype/arialbd.ttf", "monotype/ariali.ttf", "monotype/arialbi.ttf"},
+};
+
+// "Literata-BoldItalic" -> style 3, base "Literata".
+int styleOf(QString& base) {
+  static const char* const kSuffixes[][2] = {{"-BoldItalic", "3"}, {"-BoldOblique", "3"}, {"-Bold", "1"},
+                                             {"-Italic", "2"},     {"-Oblique", "2"},     {"-Regular", "0"}};
+  for (unsigned i = 0; i < sizeof(kSuffixes) / sizeof(kSuffixes[0]); ++i) {
+    if (base.endsWith(QLatin1String(kSuffixes[i][0]), Qt::CaseInsensitive)) {
+      base.chop(static_cast<int>(qstrlen(kSuffixes[i][0])));
+      return kSuffixes[i][1][0] - '0';
+    }
+  }
+  return 0;
+}
+
+}  // namespace
+
+void BookReader::scanFonts() {
+  m_fonts.clear();
+  for (unsigned i = 0; i < sizeof(kSystemFamilies) / sizeof(kSystemFamilies[0]); ++i) {
+    const QString regular = QLatin1String(kSystemFonts) + QLatin1String(kSystemFamilies[i][1]);
+    if (!QFile::exists(regular)) continue;
+    QStringList entry;
+    entry << QLatin1String(kSystemFamilies[i][0]);
+    for (int style = 1; style <= 4; ++style) {
+      const QString path = QLatin1String(kSystemFonts) + QLatin1String(kSystemFamilies[i][style]);
+      entry << (QFile::exists(path) ? path : QString());
+    }
+    m_fonts << entry;
+  }
+  // Your own fonts: documents/Fonts/Name-Regular.ttf, Name-Bold.ttf, ...
+  const QStringList files =
+      QDir(QLatin1String(kUserFonts)).entryList(QStringList() << "*.ttf" << "*.otf" << "*.TTF" << "*.OTF", QDir::Files);
+  for (int i = 0; i < files.size(); ++i) {
+    QString base = QFileInfo(files.at(i)).completeBaseName();
+    const int style = styleOf(base);
+    int found = -1;
+    for (int f = 0; f < m_fonts.size(); ++f) {
+      if (m_fonts.at(f).at(0) == base) found = f;
+    }
+    if (found < 0) {
+      m_fonts << (QStringList() << base << QString() << QString() << QString() << QString());
+      found = m_fonts.size() - 1;
+    }
+    m_fonts[found][1 + style] = QLatin1String(kUserFonts) + '/' + files.at(i);
+  }
+  // A family needs a regular face; borrow another style when only that exists.
+  for (int f = m_fonts.size() - 1; f >= 0; --f) {
+    QStringList& entry = m_fonts[f];
+    for (int style = 2; entry.at(1).isEmpty() && style <= 4; ++style) entry[1] = entry.at(style);
+    if (entry.at(1).isEmpty()) m_fonts.removeAt(f);
+  }
+}
+
+QStringList BookReader::fontFamilies() const {
+  QStringList names;
+  for (int i = 0; i < m_fonts.size(); ++i) names << m_fonts.at(i).at(0);
+  return names;
+}
+
+int BookReader::fontFamily() const {
+  for (int i = 0; i < m_fonts.size(); ++i) {
+    if (m_fonts.at(i).at(0) == m_fontName) return i;
+  }
+  return 0;
+}
+
+// Loads the chosen family, falling back through the others. Caller holds
+// engineMutex() and has just initialised the engine.
+bool BookReader::applyFont() {
+  const int chosen = fontFamily();
+  for (int n = 0; n < m_fonts.size(); ++n) {
+    const QStringList& entry = m_fonts.at((chosen + n) % m_fonts.size());
+    QByteArray paths[4];
+    for (int i = 0; i < 4; ++i) paths[i] = entry.at(1 + i).toUtf8();
+    if (vaachak_engine_set_font(paths[0].constData(), paths[1].isEmpty() ? 0 : paths[1].constData(),
+                                paths[2].isEmpty() ? 0 : paths[2].constData(),
+                                paths[3].isEmpty() ? 0 : paths[3].constData()) == VAACHAK_OK) {
+      return true;
+    }
+  }
+  std::fprintf(stderr, "[ERR] [APP] No usable reading font found\n");
+  return false;
+}
+
+void BookReader::setFontFamily(int index) {
+  if (index < 0 || index >= m_fonts.size() || m_fonts.at(index).at(0) == m_fontName) return;
+  m_fontName = m_fonts.at(index).at(0);
+  QSettings().setValue("reader/fontFamily", m_fontName);
+  emit settingsChanged();
+  relayout();
 }
 
 QString BookReader::chapterTitle() const {
@@ -250,13 +443,21 @@ void BookReader::open(const QString& path) {
   const int spine = settings.value("progress/" + path + "/spine", 0).toInt();
   const QVariant fraction = settings.value("progress/" + path + "/fraction");
   setStatus(tr("Opening…"), true);
+  // Plain-text books open through an EPUB made from them (see renderJob).
+  const bool txt = path.endsWith(QLatin1String(".txt"), Qt::CaseInsensitive);
+  const QString hash = QString::number(qHash(path), 16) + "-" + QString::number(QFileInfo(path).size());
+  const QString openPath = txt ? QDir::currentPath() + "/data/txt/" + hash + ".epub" : path;
+  const QString webDir = QDir::currentPath() + "/data/web/" + QString::number(qHash(path), 16) + "-" +
+                         QString::number(QFileInfo(path).size());
   Request req = {0,
-                 path,
+                 openPath,
+                 webDir,
                  spine,
                  settings.value("progress/" + path + "/page", 0).toInt(),
                  fraction.isValid() ? fraction.toFloat() : -1.0f,
                  m_width,
-                 m_height};
+                 m_height,
+                 txt ? path : QString()};
   m_watcher->setFuture(QtConcurrent::run(renderJob, req));
 }
 
@@ -282,6 +483,10 @@ void BookReader::loadBookInfo() {
 
 void BookReader::next() {
   if (!m_book || m_busy) return;
+  if (m_webMode) {
+    emit webTurn(1);
+    return;
+  }
   if (m_page + 1 < m_pageCount) {
     requestPage(m_spine, m_page + 1, -1.0f);
   } else if (m_spine + 1 < m_spineCount) {
@@ -291,6 +496,10 @@ void BookReader::next() {
 
 void BookReader::previous() {
   if (!m_book || m_busy) return;
+  if (m_webMode) {
+    emit webTurn(-1);
+    return;
+  }
   if (m_page > 0) {
     requestPage(m_spine, m_page - 1, -1.0f);
   } else if (m_spine > 0) {
@@ -299,7 +508,10 @@ void BookReader::previous() {
 }
 
 void BookReader::close() {
+  cancelSearch();
+  m_searchFuture.waitForFinished();
   m_watcher->waitForFinished();
+  m_dictionaryWatcher->waitForFinished();
   if (m_book) {
     saveProgress();
     QMutexLocker lock(&engineMutex());
@@ -308,6 +520,8 @@ void BookReader::close() {
   }
   m_image = QVariant();
   m_pageCount = 0;
+  m_webMode = false;
+  m_webUrl.clear();
 }
 
 void BookReader::goToToc(int tocIndex) {
@@ -329,7 +543,11 @@ void BookReader::goToProgress(double progress) {
 
 void BookReader::requestPage(int spine, int page, float fraction) {
   setStatus(tr("Laying out…"), true);
-  Request req = {m_book, QString(), spine, page, fraction, m_width, m_height};
+  if (m_webMode) {
+    setWebChapter(spine, fraction >= 0.0f ? fraction : (page < 0 ? -1.0 : 0.0));
+    return;
+  }
+  Request req = {m_book, QString(), QString(), spine, page, fraction, m_width, m_height};
   m_watcher->setFuture(QtConcurrent::run(renderJob, req));
 }
 
@@ -348,6 +566,15 @@ void BookReader::onJobFinished() {
     setStatus(why.isEmpty() ? tr("Could not open this book (error %1).").arg(job.openError)
                             : tr("Could not open this book (error %1): %2").arg(job.openError).arg(why),
               false);
+    return;
+  }
+  if (job.web) {
+    m_webMode = true;
+    m_webDir = job.webDir;
+    emit bookChanged();
+    QSettings settings;
+    const QVariant fraction = settings.value("progress/" + m_path + "/fraction");
+    setWebChapter(job.spine, fraction.isValid() ? fraction.toDouble() : 0.0);
     return;
   }
   if (job.rc < 0) {
@@ -384,6 +611,74 @@ void BookReader::onJobFinished() {
   emit bookmarksChanged();
   saveProgress();
   emit positionChanged(m_path, m_progress);
+}
+
+void BookReader::setWebChapter(int spine, double start) {
+  if (spine < 0) spine = 0;
+  if (m_spineCount > 0 && spine >= m_spineCount) spine = m_spineCount - 1;
+  QString href;
+  {
+    QMutexLocker lock(&engineMutex());
+    href = QString::fromUtf8(vaachak_book_spine_href(m_book, spine));
+    m_tocIndex = vaachak_book_toc_index_for_spine(m_book, spine);
+  }
+  m_spine = spine;
+  m_page = 0;
+  m_pageCount = 0;
+  m_webStart = start;
+  m_webUrl = QUrl::fromLocalFile(m_webDir + "/" + href).toString();
+  setStatus(tr("Opening…"), true);
+  emit webChapterChanged();
+}
+
+void BookReader::webPageShown(int page, int pageCount) {
+  if (!m_webMode || pageCount <= 0) return;
+  m_pageCount = pageCount;
+  m_page = page < 0 ? 0 : (page >= pageCount ? pageCount - 1 : page);
+  {
+    QMutexLocker lock(&engineMutex());
+    m_progress = vaachak_book_progress(m_book, m_spine, m_page, m_pageCount);
+  }
+  setStatus(QString(), false);
+  emit pageChanged();
+  emit bookmarksChanged();
+  saveProgress();
+  emit positionChanged(m_path, m_progress);
+}
+
+void BookReader::webChangeChapter(int direction) {
+  if (!m_webMode) return;
+  const int spine = m_spine + (direction < 0 ? -1 : 1);
+  if (spine < 0 || spine >= m_spineCount) return;
+  setWebChapter(spine, direction < 0 ? -1.0 : 0.0);
+}
+
+// CSS for web mode: the reader's font (as @font-face from the same files the
+// page engine uses), size, spacing, margins and theme colours. QML adds the
+// column layout around it.
+QString BookReader::webStyle() const {
+  static const int kFontPx[4] = {21, 24, 27, 30};  // screen pixels, as in the page engine
+  QString css;
+  const int family = fontFamily();
+  if (family >= 0 && family < m_fonts.size()) {
+    static const char* const kFaces[4] = {"font-weight:normal;font-style:normal", "font-weight:bold;font-style:normal",
+                                          "font-weight:normal;font-style:italic", "font-weight:bold;font-style:italic"};
+    for (int i = 0; i < 4; ++i) {
+      const QString path = m_fonts.at(family).at(1 + i);
+      if (path.isEmpty()) continue;
+      css += QString("@font-face{font-family:'VaachakReading';src:url('%1');%2}")
+                 .arg(QUrl::fromLocalFile(path).toString(), QLatin1String(kFaces[i]));
+    }
+  }
+  // A JSON object for the page script; sizes are screen pixels, which the
+  // script divides by window.devicePixelRatio.
+  QString fontFace = css;
+  fontFace.replace('\\', QLatin1String("\\\\")).replace('"', QLatin1String("\\\""));
+  css = QString("{\"fontFace\":\"%1\",\"fontPx\":%2,\"marginPx\":%3,\"line\":%4,\"paper\":\"%5\",\"ink\":\"%6\"}")
+            // One multi-argument arg(): a "%20" in a font URL must not be read as a placeholder.
+            .arg(fontFace, QString::number(kFontPx[m_fontSize]), QString::number(kMargins[m_margins]),
+                 QString::number(1.4 * kLineSpacing[m_lineSpacing] / 100.0), paperColor(), inkColor());
+  return css;
 }
 
 void BookReader::setStatus(const QString& status, bool busy) {
@@ -484,9 +779,9 @@ void BookReader::applySettings(int fontSize, int lineSpacing, int margins, int t
   lineSpacing = clampIndex(lineSpacing, 2);
   margins = clampIndex(margins, 2);
   theme = clampIndex(theme, 2);
-  const bool relayout =
+  const bool needsLayout =
       fontSize != m_fontSize || lineSpacing != m_lineSpacing || margins != m_margins || hyphenation != m_hyphenation;
-  if (!relayout && theme == m_theme) return;
+  if (!needsLayout && theme == m_theme) return;
   m_fontSize = fontSize;
   m_lineSpacing = lineSpacing;
   m_margins = margins;
@@ -500,7 +795,7 @@ void BookReader::applySettings(int fontSize, int lineSpacing, int margins, int t
   settings.setValue("reader/hyphenation", m_hyphenation);
   emit settingsChanged();
 
-  if (!relayout) {
+  if (!needsLayout) {
     // Theme only: recolour the page on screen, no new layout needed.
     if (!m_lastGray.isEmpty()) {
       m_image = toImage(m_lastGray, m_width, m_height, m_theme);
@@ -508,7 +803,11 @@ void BookReader::applySettings(int fontSize, int lineSpacing, int margins, int t
     }
     return;
   }
-  // New layout: reopen the book at the same place under the new settings.
+  relayout();
+}
+
+// New layout: reopen the book at the same place under the new settings.
+void BookReader::relayout() {
   m_watcher->waitForFinished();
   m_metadataWatcher->waitForFinished();
   const QString path = m_path;
@@ -569,3 +868,211 @@ QString lastEngineError() {
   }
   return QString();
 }
+
+// --- Touches, search and dictionary -----------------------------------------
+
+QVariantMap BookReader::hitAt(int x, int y) {
+  QVariantMap result;
+  if (!m_book || m_webMode || m_pageCount <= 0) return result;
+  // A tap must not wait behind a long layout; it just misses instead.
+  if (!engineMutex().tryLock(150)) return result;
+  vaachak_hit hit;
+  const int rc = vaachak_book_hit(m_book, m_spine, m_page, x, y, &hit);
+  engineMutex().unlock();
+  if (rc != 1) return result;
+  result["word"] = QString::fromUtf8(hit.word);
+  result["link"] = hit.link != 0;
+  result["linkSpine"] = hit.link_spine;
+  result["label"] = QString::fromUtf8(hit.label);
+  result["note"] = QString::fromUtf8(hit.note);
+  return result;
+}
+
+void BookReader::goToChapter(int spine) {
+  if (!m_book || m_busy || spine < 0 || spine >= m_spineCount) return;
+  requestPage(spine, 0, -1.0f);
+}
+
+void BookReader::goToPage(int spine, int page) {
+  if (!m_book || m_busy || spine < 0 || spine >= m_spineCount) return;
+  requestPage(spine, page, -1.0f);
+}
+
+namespace {
+
+// Runs on a worker thread, one chapter per engine lock so page turns can
+// go in between. Reports each chapter's hits to the reader as they come.
+void searchJob(const BookReader::SearchRequest& req) {
+  const QByteArray query = req.query.toUtf8();
+  int spines;
+  {
+    QMutexLocker lock(&engineMutex());
+    spines = vaachak_book_spine_count(req.book);
+  }
+  QVector<vaachak_search_hit> hits(50);
+  int total = 0;
+  for (int spine = 0; spine < spines && total < kMaxSearchResults; ++spine) {
+    if (*req.cancel) return;
+    int found;
+    {
+      QMutexLocker lock(&engineMutex());
+      if (*req.cancel) return;
+      found = vaachak_book_search_spine(req.book, spine, query.constData(), hits.data(), hits.size());
+    }
+    if (found <= 0) continue;
+    QVariantList batch;
+    for (int i = 0; i < found && total < kMaxSearchResults; ++i, ++total) {
+      const vaachak_search_hit& h = hits.at(i);
+      const QByteArray snippet(h.snippet);
+      QVariantMap item;
+      item["spine"] = spine;
+      item["page"] = h.page;
+      item["before"] = QString::fromUtf8(snippet.left(h.match_start));
+      item["match"] = QString::fromUtf8(snippet.mid(h.match_start, h.match_length));
+      item["after"] = QString::fromUtf8(snippet.mid(h.match_start + h.match_length));
+      batch << item;
+    }
+    QMetaObject::invokeMethod(req.reader, "onSearchHits", Qt::QueuedConnection, Q_ARG(int, req.generation),
+                              Q_ARG(QVariantList, batch), Q_ARG(bool, false));
+  }
+  QMetaObject::invokeMethod(req.reader, "onSearchHits", Qt::QueuedConnection, Q_ARG(int, req.generation),
+                            Q_ARG(QVariantList, QVariantList()), Q_ARG(bool, true));
+}
+
+}  // namespace
+
+void BookReader::search(const QString& query) {
+  cancelSearch();
+  m_searchFuture.waitForFinished();
+  if (!m_book || m_webMode || query.trimmed().isEmpty()) return;
+  m_searchCancel = 0;
+  ++m_searchGeneration;
+  m_searching = true;
+  emit searchStateChanged();
+  SearchRequest req = {m_book, query.trimmed(), m_searchGeneration, this, &m_searchCancel};
+  m_searchFuture = QtConcurrent::run(searchJob, req);
+}
+
+void BookReader::cancelSearch() {
+  m_searchCancel = 1;
+  if (m_searching) {
+    m_searching = false;
+    emit searchStateChanged();
+  }
+}
+
+void BookReader::onSearchHits(int generation, const QVariantList& hits, bool done) {
+  if (generation != m_searchGeneration) return;
+  if (!hits.isEmpty()) {
+    // Name each hit's chapter after the last contents entry at or before it.
+    QVariantList named;
+    for (int i = 0; i < hits.size(); ++i) {
+      QVariantMap item = hits.at(i).toMap();
+      const int spine = item.value("spine").toInt();
+      QString chapter;
+      for (int t = 0; t < m_toc.size(); ++t) {
+        const QVariantMap entry = m_toc.at(t).toMap();
+        if (entry.value("spine").toInt() <= spine) chapter = entry.value("title").toString();
+      }
+      item["chapter"] = chapter.isEmpty() ? tr("Chapter %1").arg(spine + 1) : chapter;
+      named << item;
+    }
+    emit searchResults(named);
+  }
+  if (done && m_searching) {
+    m_searching = false;
+    emit searchStateChanged();
+  }
+}
+
+void BookReader::rescanDictionaries() {
+  m_dictionaries.clear();
+  for (unsigned r = 0; r < sizeof(kDictionaryRoots) / sizeof(kDictionaryRoots[0]); ++r) {
+    QStringList folders(QString::fromLatin1(kDictionaryRoots[r]));
+    // The root and two levels below it: Dictionaries/<name>/[<inner>/]x.ifo
+    for (int depth = 0; depth < 3 && !folders.isEmpty(); ++depth) {
+      QStringList next;
+      for (int i = 0; i < folders.size(); ++i) {
+        QDir dir(folders.at(i));
+        const QFileInfoList ifos = dir.entryInfoList(QStringList() << "*.ifo", QDir::Files, QDir::Name);
+        for (int k = 0; k < ifos.size(); ++k) {
+          const QString base = ifos.at(k).absolutePath() + "/" + ifos.at(k).completeBaseName();
+          if (QFile::exists(base + ".idx")) m_dictionaries << base;
+        }
+        const QFileInfoList subdirs = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for (int k = 0; k < subdirs.size(); ++k) next << subdirs.at(k).absoluteFilePath();
+      }
+      folders = next;
+    }
+  }
+  m_dictionariesScanned = true;
+  emit dictionariesChanged();
+}
+
+bool BookReader::hasDictionary() const {
+  if (!m_dictionariesScanned) const_cast<BookReader*>(this)->rescanDictionaries();
+  return !m_dictionaries.isEmpty();
+}
+
+namespace {
+
+// StarDict definitions come as plain text, HTML or XDXF; show them as text.
+QString definitionText(const QByteArray& raw) {
+  QString text = QString::fromUtf8(raw);
+  text.replace(QRegExp("<br\\s*/?>", Qt::CaseInsensitive), "\n");
+  text.replace(QRegExp("</(p|div|li|dd|dt|h\\d|tr|blockquote)>", Qt::CaseInsensitive), "\n");
+  text.remove(QRegExp("<[^>]*>"));
+  text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&nbsp;", " ");
+  text.replace("&amp;", "&");
+  text.replace(QRegExp("[ \\t]+"), " ");
+  text.replace(QRegExp("\\n\\s*\\n\\s*\\n+"), "\n\n");
+  return text.trimmed();
+}
+
+QVariantMap dictionaryJob(const QString& word, const QStringList& dictionaries) {
+  QVariantMap result;
+  result["word"] = word;
+  result["found"] = false;
+  const QByteArray w = word.toUtf8();
+  QByteArray definition(32 * 1024, '\0');
+  char headword[256];
+  for (int i = 0; i < dictionaries.size(); ++i) {
+    const QByteArray base = QFile::encodeName(dictionaries.at(i));
+    int html = 0;
+    int n;
+    {
+      QMutexLocker lock(&engineMutex());
+      n = vaachak_dictionary_lookup(base.constData(), w.constData(), headword, sizeof(headword), definition.data(),
+                                    static_cast<size_t>(definition.size()), &html);
+    }
+    if (n <= 0) continue;
+    char name[128];
+    {
+      QMutexLocker lock(&engineMutex());
+      vaachak_dictionary_name(base.constData(), name, sizeof(name));
+    }
+    result["found"] = true;
+    result["headword"] = QString::fromUtf8(headword);
+    result["definition"] = definitionText(QByteArray(definition.constData(), n));
+    result["dictionary"] = name[0] ? QString::fromUtf8(name) : QFileInfo(dictionaries.at(i)).completeBaseName();
+    break;
+  }
+  return result;
+}
+
+}  // namespace
+
+void BookReader::lookUp(const QString& word) {
+  if (word.trimmed().isEmpty() || m_dictionaryWatcher->isRunning()) return;
+  if (!hasDictionary()) {
+    QVariantMap result;
+    result["word"] = word;
+    result["found"] = false;
+    result["noDictionary"] = true;
+    emit definitionReady(result);
+    return;
+  }
+  m_dictionaryWatcher->setFuture(QtConcurrent::run(dictionaryJob, word.trimmed(), m_dictionaries));
+}
+
+void BookReader::onDefinitionFinished() { emit definitionReady(m_dictionaryWatcher->result()); }

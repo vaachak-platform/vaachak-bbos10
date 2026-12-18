@@ -58,6 +58,9 @@ NavigationPane {
 
     onPopTransitionEnded: {
         reader.close();
+        if (page.cleanup) {
+            page.cleanup();
+        }
         page.destroy();
         if (nav.stale) {
             refresh();

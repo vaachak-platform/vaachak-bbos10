@@ -36,12 +36,12 @@ class LibraryModel : public QObject {
   QStringList audiobooks() const { return m_audiobooks; }
   QStringList folders() const;
 
-  Q_INVOKABLE void rescan();
   Q_INVOKABLE void setFinished(const QString& path, bool finished);
   Q_INVOKABLE bool removeBook(const QString& path);
   Q_INVOKABLE QVariantMap bookInfo(const QString& path) const;
 
  public slots:
+  void rescan();
   void onMetadataRead(const QString& path, const QString& title, const QString& author);
   void onBookOpened(const QString& path, const QString& title, const QString& author);
   void onPositionChanged(const QString& path, double progress);
