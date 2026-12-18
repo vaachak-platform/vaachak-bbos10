@@ -452,7 +452,7 @@ bool parseWikisource(const QByteArray& data, const QString& url, QVariantMap& fe
   return true;
 }
 
-Catalog::Result fetchJob(Catalog::Request req) {
+Catalog::Result fetchJob(const Catalog::Request& req) {
   Catalog::Result result;
   result.id = req.id;
   result.ok = false;
@@ -497,7 +497,7 @@ bool isZip(const QString& path) {
   return head.startsWith("PK\x03\x04");
 }
 
-Catalog::Result downloadJob(Catalog::Request req) {
+Catalog::Result downloadJob(const Catalog::Request& req) {
   Catalog::Result result;
   result.id = req.id;
   result.ok = false;
@@ -545,6 +545,8 @@ Catalog::Result downloadJob(Catalog::Request req) {
 
 Catalog::Catalog(QObject* parent)
     : QObject(parent),
+      m_caFile(QDir::currentPath() + QLatin1String("/app/native/assets/certs/cacert.pem")),
+      m_workDir(QDir::currentPath() + QLatin1String("/data/catalog")),
       m_nextId(1),
       m_downloading(false),
       m_downloadProgress(0),
@@ -552,8 +554,6 @@ Catalog::Catalog(QObject* parent)
       m_received(0),
       m_total(-1),
       m_downloadWatcher(new QFutureWatcher<Result>(this)) {
-  m_caFile = QDir::currentPath() + QLatin1String("/app/native/assets/certs/cacert.pem");
-  m_workDir = QDir::currentPath() + QLatin1String("/data/catalog");
   QDir().mkpath(m_workDir);
   QSettings settings;
   m_personal = settings.value(QLatin1String("catalog/personal")).toList();
