@@ -2,8 +2,10 @@
 // so they get the same layout, fonts, progress, search and Indian-language
 // handling as every other book.
 #include <ctype.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <cstdint>
 #include <string>
@@ -402,7 +404,9 @@ extern "C" int vaachak_txt_to_epub(const char* txt_path, const char* epub_path, 
 
   const std::string& bytes = zip.finish();
   const std::string part = std::string(epub_path) + ".part";
-  FILE* out = fopen(part.c_str(), "wb");
+  const int fd = open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  FILE* out = fd < 0 ? nullptr : fdopen(fd, "wb");
+  if (fd >= 0 && !out) close(fd);
   if (!out) {
     fprintf(stderr, "[ERR] [TXT] Could not write %s\n", part.c_str());
     return VAACHAK_ERR_OPEN;

@@ -17,9 +17,12 @@
 #include <sys/time.h>
 #include <sys/types.h>
 #include <unistd.h>
-#include <wolfssl/error-ssl.h>
+// wolfSSL: options.h first, then ssl.h, then the error codes that need its types.
 #include <wolfssl/options.h>
+// (separate blocks keep this order)
 #include <wolfssl/ssl.h>
+// (separate blocks keep this order)
+#include <wolfssl/error-ssl.h>
 #include <wolfssl/wolfcrypt/error-crypt.h>
 
 #include <mutex>
@@ -356,6 +359,9 @@ extern "C" int vaachak_http_get(const char* url, const char* dest_path, const ch
   const std::string partPath = std::string(dest_path) + ".part";
   // Credentials in the first URL (a personal OPDS catalog) go only to that
   // host, never to wherever it redirects.
+  // The sign-in goes only to the same scheme, host and port it was given for.
+  bool authTls = false;
+  int authPort = 0;
   std::string authHost;
   std::string authHeader;
 
@@ -367,6 +373,8 @@ extern "C" int vaachak_http_get(const char* url, const char* dest_path, const ch
     }
     if (hop == 0 && !parsed.userinfo.empty()) {
       authHost = parsed.host;
+      authTls = parsed.tls;
+      authPort = parsed.port;
       authHeader = "Authorization: Basic " + base64(parsed.userinfo) + "\r\n";
     }
     Connection conn;
@@ -377,7 +385,7 @@ extern "C" int vaachak_http_get(const char* url, const char* dest_path, const ch
         "GET " + parsed.path + " HTTP/1.1\r\nHost: " + parsed.host +
         (defaultPort ? "" : ":" + std::to_string(parsed.port)) +
         "\r\nUser-Agent: VaachakLeisure/1.0 (BlackBerry 10; https://github.com/vaachak-platform/vaachak-bbos10)\r\n" +
-        (parsed.host == authHost ? authHeader : std::string()) +
+        (parsed.host == authHost && parsed.tls == authTls && parsed.port == authPort ? authHeader : std::string()) +
         "Accept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
     if (!conn.writeAll(request)) return VAACHAK_HTTP_ERR_IO;
 
@@ -406,12 +414,20 @@ extern "C" int vaachak_http_get(const char* url, const char* dest_path, const ch
     }
     if (status >= 300 && status < 400 && status != 304 && !location.empty()) {
       current = resolveLocation(parsed, location);
+      // Never follow a secure page to a plain-text one.
+      if (parsed.tls && current.compare(0, 8, "https://") != 0) {
+        fprintf(stderr, "[ERR] [HTTP] Refused a redirect from https to %s\n", current.c_str());
+        return VAACHAK_HTTP_ERR_REDIRECTS;
+      }
       continue;
     }
     if (status < 200) return VAACHAK_HTTP_ERR_PROTOCOL;
     if (total) *total = chunked ? -1 : length;
 
-    FILE* out = fopen(partPath.c_str(), "wb");
+    // Owner read/write, others read: books land in the shared folder.
+    const int fd = open(partPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    FILE* out = fd < 0 ? nullptr : fdopen(fd, "wb");
+    if (fd >= 0 && !out) close(fd);
     if (!out) {
       fprintf(stderr, "[ERR] [HTTP] Could not write %s (errno %d)\n", partPath.c_str(), errno);
       return VAACHAK_HTTP_ERR_WRITE;
