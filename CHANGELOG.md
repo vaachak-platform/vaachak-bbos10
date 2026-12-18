@@ -6,6 +6,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Releases are built, signed and uploaded locally with
+  `scripts/release-local.sh`; the GitHub release workflow and
+  `sign-release.sh` are removed.
+
 ### Planned
 
 - Comics: a CBZ reader with page-by-page and webtoon scrolling (next release).
