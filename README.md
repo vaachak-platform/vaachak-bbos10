@@ -74,16 +74,16 @@ If something will not open, the reason is written to
 > `failure 881 required signatures missing`.
 
 Each [release](https://github.com/vaachak-platform/vaachak-bbos10/releases)
-carries:
+carries, built and signed on the maintainer's machine:
 
-- `VaachakLeisure-<version>.bar`: signed by the maintainer (AUTHOR signature
-  only). For rooted phones.
+- `VaachakLeisure-<version>.bar`: signed (AUTHOR signature only). For rooted
+  phones.
 - `VaachakLeisure-<version>-devmode.bar`: unsigned development-mode build for
   rooted phones.
-- `VaachakLeisure-<version>-unsigned.bar`: the package before signing. The
-  maintainer signs it on their own machine; signing keys never go to CI. See
-  [docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
 - `SHA256SUMS.txt`.
+
+Signing keys never leave the maintainer's machine; see
+[docs/RELEASE_SIGNING.md](docs/RELEASE_SIGNING.md).
 
 Install with `blackberry-deploy -installApp -device <ip> -password <pw> <file>.bar`,
 or any sideloading tool that works on your rooted phone.
@@ -124,7 +124,7 @@ engine/              Reading engine as a shared library with a C API
 tools/vaachak-render Headless tool: EPUB page -> image, audiobook details
 tools/icons          Generates the app's action and tab icons
 toolchain/           GCC 9 cross-compiler image for the engine
-scripts/             Build, check and signing helpers
+scripts/             Build, check, signing and release helpers
 test/                Engine checks run in CI (ASan/UBSan)
 third_party/         Pinned submodules (vaachak-sticky, crossink-simulator,
                      ArduinoJson, JPEGDEC, PNGdec)
