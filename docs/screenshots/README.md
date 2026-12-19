@@ -7,7 +7,8 @@ Images for the README and the [user guide](../user-guide.md) live here.
 python3 scripts/bb10-screenshots.py ping
 python3 scripts/bb10-screenshots.py run docs/screenshots/screens.txt --dry-run   # list the shots
 python3 scripts/bb10-screenshots.py run docs/screenshots/screens.txt             # capture
-python3 scripts/bb10-screenshots.py run docs/screenshots/screens.txt --from reader-text
+python3 scripts/bb10-screenshots.py run docs/screenshots/screens.txt --from reader-text   # carry on from a shot
+python3 scripts/bb10-screenshots.py run docs/screenshots/screens.txt --only audio-player,reader-text   # just these
 ```
 
 It is a guided run, because BB10 cannot be tapped from a computer. For each

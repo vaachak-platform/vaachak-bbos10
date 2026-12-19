@@ -11,6 +11,7 @@ SSH and names it for the shot list. It never touches the app.
     scripts/bb10-screenshots.py run docs/screenshots/screens.txt --out docs/screenshots
     scripts/bb10-screenshots.py run docs/screenshots/screens.txt --dry-run
     scripts/bb10-screenshots.py run docs/screenshots/screens.txt --from reader-text
+    scripts/bb10-screenshots.py run docs/screenshots/screens.txt --only audio-player
     scripts/bb10-screenshots.py ping
 
 Setup: Settings > Security and Privacy > Development Mode on (note the IP;
@@ -162,14 +163,21 @@ def cmd_run(args):
         sys.exit("Shot names must be unique.")
     if args.from_shot and args.from_shot not in shots:
         sys.exit(f"No shot called {args.from_shot}.")
+    only = set(args.only.split(",")) if args.only else None
+    if only and not only <= set(shots):
+        sys.exit(f"No shot called {', '.join(sorted(only - set(shots)))}.")
     skipping = bool(args.from_shot)
     os.makedirs(args.out, exist_ok=True)
-    total = len(shots)
+    total = len(only) if only else len(shots)
     done = 0
     for kind, name, text in steps:
         if skipping and not (kind == "shot" and name == args.from_shot):
             continue
         skipping = False
+        if only and kind != "shot":
+            continue
+        if only and name not in only:
+            continue
         if kind == "note":
             print(f"\nNOTE: {text}")
             continue
@@ -222,6 +230,7 @@ def main():
     r.add_argument("--out", default="docs/screenshots")
     r.add_argument("--width", type=int, default=360)
     r.add_argument("--from", dest="from_shot")
+    r.add_argument("--only", help="comma-separated shot names to take, e.g. reader-text,audio-player")
     r.add_argument("--dry-run", action="store_true")
     r.set_defaults(fn=cmd_run)
     sub.add_parser("ls", help="list the newest files in --remote-dir").set_defaults(fn=cmd_find)

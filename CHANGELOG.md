@@ -18,7 +18,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 - A user guide (`docs/user-guide.md`) and `scripts/bb10-screenshots.py`, a
   guided tool that collects documentation screenshots from the phone over
-  SSH, with its shot list in `docs/screenshots/`.
+  SSH, with its shot list in `docs/screenshots/`. `--only` takes chosen
+  shots, `--from` resumes.
 
 ### Fixed
 
