@@ -48,6 +48,14 @@ if "$render" --dict "$sd" /dict/test/test zebra >"$work/d3.log"; then
   echo "zebra should not be found" >&2
   exit 1
 fi
+# A .dict.dz with no .dict is unpacked beside itself on the first lookup (the
+# phone's root folder is read-only, so sticky's scratch file cannot be made).
+mkdir -p "$sd/dict/testz"
+for ext in idx ifo; do cp "$sd/dict/test/test.$ext" "$sd/dict/testz/test.$ext"; done
+gzip -c "$sd/dict/test/test.dict" >"$sd/dict/testz/test.dict.dz"
+"$render" --dict "$sd" /dict/testz/test Running >"$work/d4.log"
+expect "headword run" "$work/d4.log"
+cmp "$sd/dict/test/test.dict" "$sd/dict/testz/test.dict"
 # Audiobooks: length, tags, chapters and covers straight from the containers.
 mkdir -p "$work/audio"
 python3 "$(dirname "$0")/make_audio_fixtures.py" "$work/audio"

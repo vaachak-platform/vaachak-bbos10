@@ -18,6 +18,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
   guided tool that collects documentation screenshots from the phone over
   SSH, with its shot list in `docs/screenshots/`.
 
+### Fixed
+
+- Dictionaries in `.dict.dz` form now work: the first lookup unpacks them
+  into a `.dict` beside them (it needs free space on the card). Before, the
+  lookup failed with "Cannot create temporary definition directory", because
+  the engine tried to write scratch files to the phone's read-only root.
+
 ### Planned
 
 - Comics: a CBZ reader with page-by-page and webtoon scrolling (next release).
