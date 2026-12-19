@@ -16,7 +16,14 @@ books lay out the same way as on the Vaachak e-reader and the Android app.
 Tested on a BlackBerry Leap (720x1280); square-screen phones (Q10, Passport)
 are supported by the layout.
 
-## What it does (1.0.1)
+<p align="center">
+  <img src="docs/screenshots/books-recent.png" width="170" alt="Library">
+  <img src="docs/screenshots/reader-page.png" width="170" alt="Reader">
+  <img src="docs/screenshots/reader-text.png" width="170" alt="Reader settings">
+  <img src="docs/screenshots/audio-player.png" width="170" alt="Audiobook player">
+</p>
+
+## What it does (1.0.2)
 
 **Books**
 
