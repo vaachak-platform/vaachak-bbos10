@@ -52,6 +52,8 @@ are supported by the layout.
 **Comics** arrive in the next release. See [docs/roadmap.md](docs/roadmap.md)
 and the [CHANGELOG](CHANGELOG.md).
 
+New here? Read the [user guide](docs/user-guide.md).
+
 ## Where to put files on the phone
 
 | What | Where |
@@ -124,11 +126,11 @@ engine/              Reading engine as a shared library with a C API
 tools/vaachak-render Headless tool: EPUB page -> image, audiobook details
 tools/icons          Generates the app's action and tab icons
 toolchain/           GCC 9 cross-compiler image for the engine
-scripts/             Build, check, signing and release helpers
+scripts/             Build, check, signing, release and screenshot helpers
 test/                Engine checks run in CI (ASan/UBSan)
 third_party/         Pinned submodules (vaachak-sticky, crossink-simulator,
                      ArduinoJson, JPEGDEC, PNGdec)
-docs/                Toolchain, architecture, roadmap, release signing
+docs/                User guide, toolchain, architecture, roadmap, release signing, screenshots
 ```
 
 Design notes: [docs/architecture.md](docs/architecture.md).

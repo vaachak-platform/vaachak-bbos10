@@ -12,6 +12,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
   `scripts/release-local.sh`; the GitHub release workflow and
   `sign-release.sh` are removed.
 
+### Added
+
+- A user guide (`docs/user-guide.md`) and `scripts/bb10-screenshots.py`, a
+  guided tool that collects documentation screenshots from the phone over
+  SSH, with its shot list in `docs/screenshots/`.
+
 ### Planned
 
 - Comics: a CBZ reader with page-by-page and webtoon scrolling (next release).
