@@ -1,14 +1,13 @@
 // StarDict lookups through sticky's Dictionary (src/util/Dictionary.cpp),
 // which reads .idx/.dict/.dict.dz/.syn and builds its quick index sidecars.
 #include <HalStorage.h>
+#include <InflateStream.h>
 #include <util/Dictionary.h>
 
-#include <InflateStream.h>
-
 #include <cstdint>
-#include <initializer_list>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <new>
 #include <string>
 
