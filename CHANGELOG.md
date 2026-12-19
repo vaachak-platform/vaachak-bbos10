@@ -25,6 +25,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
   lookup failed with "Cannot create temporary definition directory", because
   the engine tried to write scratch files to the phone's read-only root.
 
+- `scripts/bb10-screenshots.py` finds screenshots with plain `find` (the
+  phone has no `head` and its `find` has no `-iname`), prints errors instead of tracebacks, adds
+  an `ls` command to locate the screenshot folder, and `--user ''` defers to
+  `~/.ssh/config`.
+
 ### Planned
 
 - Comics: a CBZ reader with page-by-page and webtoon scrolling (next release).
