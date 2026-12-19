@@ -82,8 +82,8 @@ def fetch(args, remote, local):
 def newest_remote(args):
     """Return the newest image path under the remote dir, or None.
 
-    BB10's shell is a small busybox-style one, so only plain `find -type f`
-    and `ls -t` are used; the image filter happens here.
+    BB10's shell is a small one without `head` or `find -iname`, so only plain
+    `find -type f` and `ls -t` are used; the image filter happens here.
     """
     d = shlex.quote(args.remote_dir)
     r = run_ssh(args, f"find {d} -type f 2>/dev/null")
@@ -94,15 +94,19 @@ def newest_remote(args):
     if not files:
         return None
     best = None
-    # ls -t on a few hundred names can exceed the command line, so batch.
+    # The phone has no `head`; `ls -t` sorts newest first and Python takes
+    # the first line. Batched so the command line stays short.
     for i in range(0, len(files), 100):
         quoted = " ".join(shlex.quote(f) for f in files[i:i + 100])
-        top = run_ssh(args, f"ls -t {quoted} | head -1").stdout.strip()
-        if top and best is None:
+        out = run_ssh(args, f"ls -t {quoted}").stdout.split("\n")
+        top = next((l.strip() for l in out if l.strip()), "")
+        if not top:
+            continue
+        if best is None:
             best = top
-        elif top:
-            both = run_ssh(args, f"ls -t {shlex.quote(best)} {shlex.quote(top)} | head -1")
-            best = both.stdout.strip() or best
+        else:
+            out = run_ssh(args, f"ls -t {shlex.quote(best)} {shlex.quote(top)}").stdout.split("\n")
+            best = next((l.strip() for l in out if l.strip()), best)
     return best
 
 
@@ -147,8 +151,8 @@ def cmd_find(args):
     """List image files under a remote dir, newest first (to find where
     the phone saves screenshots)."""
     d = shlex.quote(args.remote_dir)
-    r = run_ssh(args, f"ls -lt {d} 2>&1 | head -15")
-    print(r.stdout or r.stderr)
+    r = run_ssh(args, f"ls -lt {d} 2>&1")
+    print("\n".join(r.stdout.splitlines()[:15]) or r.stderr)
 
 
 def cmd_run(args):

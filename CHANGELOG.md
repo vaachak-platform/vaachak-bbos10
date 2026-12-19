@@ -21,7 +21,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - `scripts/bb10-screenshots.py` finds screenshots with plain `find` (the
-  phone's `find` has no `-iname`), prints errors instead of tracebacks, adds
+  phone has no `head` and its `find` has no `-iname`), prints errors instead of tracebacks, adds
   an `ls` command to locate the screenshot folder, and `--user ''` defers to
   `~/.ssh/config`.
 
