@@ -161,7 +161,8 @@ The first stable release: Books, Catalogs and Audiobooks are complete.
 - First build: the vaachak-sticky reading engine cross-compiled for BB10 and
   EPUBs opening on the BlackBerry Leap.
 
-[Unreleased]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/vaachak-platform/vaachak-bbos10/releases/tag/v1.0.0
 [0.5.0]: https://github.com/vaachak-platform/vaachak-bbos10/compare/0f35a99...670727a
