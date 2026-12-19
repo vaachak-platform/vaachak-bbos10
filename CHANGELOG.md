@@ -6,20 +6,25 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed
+### Planned
 
-- README and user guide show screenshots of the library, reader, catalogs,
-  audiobooks and settings.
-- Releases are built, signed and uploaded locally with
-  `scripts/release-local.sh`; the GitHub release workflow and
-  `sign-release.sh` are removed.
+- Comics: a CBZ reader with page-by-page and webtoon scrolling (next release).
+
+## [1.0.2] - 2026-12-19
 
 ### Added
 
-- A user guide (`docs/user-guide.md`) and `scripts/bb10-screenshots.py`, a
-  guided tool that collects documentation screenshots from the phone over
-  SSH, with its shot list in `docs/screenshots/`. `--only` takes chosen
-  shots, `--from` resumes.
+- A user guide (`docs/user-guide.md`) and screenshots of the library, reader,
+  catalogs, audiobooks and settings in the README and the guide.
+- `scripts/bb10-screenshots.py`, a guided tool that collects documentation
+  screenshots from the phone over SSH, with its shot list in
+  `docs/screenshots/`. `--only` takes chosen shots and `--from` resumes.
+
+### Changed
+
+- Releases are built, signed and uploaded locally with
+  `scripts/release-local.sh`; the GitHub release workflow and
+  `sign-release.sh` are removed.
 
 ### Fixed
 
@@ -27,19 +32,13 @@ and the project uses [Semantic Versioning](https://semver.org/).
   into a `.dict` beside them (it needs free space on the card). Before, the
   lookup failed with "Cannot create temporary definition directory", because
   the engine tried to write scratch files to the phone's read-only root.
-
-- `scripts/bb10-screenshots.py` finds screenshots with plain `find` (the
-  phone has no `head` and its `find` has no `-iname`), prints errors instead of tracebacks, adds
-  an `ls` command to locate the screenshot folder, and `--user ''` defers to
-  `~/.ssh/config`.
-
 - Audiobooks: a file that could not be read when first scanned (for example
   copied with the wrong owner) was remembered as 0:00 long and stayed that
-  way after the permissions were fixed. Failed probes are no longer cached.
-
-### Planned
-
-- Comics: a CBZ reader with page-by-page and webtoon scrolling (next release).
+  way after the permissions were fixed. Failed scans are no longer
+  remembered.
+- `scripts/bb10-screenshots.py` works with the phone's shell (no `head`, no
+  `find -iname`), prints errors instead of tracebacks, and has an `ls`
+  command and `--user ''` to use `~/.ssh/config`.
 
 ## [1.0.1] - 2026-12-18
 
