@@ -156,11 +156,14 @@ QVariantMap probeTrack(const QString& path) {
         if (QFile::rename(base + ".img", cover)) m["cover"] = cover;
       }
     }
+    settings.setValue(key, m);
   } else {
+    // Not cached: a file the app could not read yet (wrong owner, still
+    // copying) must be probed again once it can be, with no change to its
+    // size or date to tell the cache so.
     m["duration"] = 0;
   }
   delete probe;
-  settings.setValue(key, m);
   return m;
 }
 

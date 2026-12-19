@@ -18,6 +18,22 @@ and the project uses [Semantic Versioning](https://semver.org/).
   guided tool that collects documentation screenshots from the phone over
   SSH, with its shot list in `docs/screenshots/`.
 
+### Fixed
+
+- Dictionaries in `.dict.dz` form now work: the first lookup unpacks them
+  into a `.dict` beside them (it needs free space on the card). Before, the
+  lookup failed with "Cannot create temporary definition directory", because
+  the engine tried to write scratch files to the phone's read-only root.
+
+- `scripts/bb10-screenshots.py` finds screenshots with plain `find` (the
+  phone has no `head` and its `find` has no `-iname`), prints errors instead of tracebacks, adds
+  an `ls` command to locate the screenshot folder, and `--user ''` defers to
+  `~/.ssh/config`.
+
+- Audiobooks: a file that could not be read when first scanned (for example
+  copied with the wrong owner) was remembered as 0:00 long and stayed that
+  way after the permissions were fixed. Failed probes are no longer cached.
+
 ### Planned
 
 - Comics: a CBZ reader with page-by-page and webtoon scrolling (next release).
