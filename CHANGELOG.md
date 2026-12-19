@@ -8,6 +8,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- README and user guide show screenshots of the library, reader, catalogs,
+  audiobooks and settings.
 - Releases are built, signed and uploaded locally with
   `scripts/release-local.sh`; the GitHub release workflow and
   `sign-release.sh` are removed.
