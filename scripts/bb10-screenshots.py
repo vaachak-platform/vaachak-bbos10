@@ -50,8 +50,13 @@ def ssh_prefix(args, tool):
     return prefix + base
 
 
+def target(args):
+    """user@host, or just host when --user '' so ~/.ssh/config decides."""
+    return f"{args.user}@{args.host}" if args.user else args.host
+
+
 def run_ssh(args, command):
-    cmd = ssh_prefix(args, "ssh") + [f"{args.user}@{args.host}", command]
+    cmd = ssh_prefix(args, "ssh") + [target(args), command]
     env = dict(os.environ)
     if "BB10_PASSWORD" in env:
         env["SSHPASS"] = env["BB10_PASSWORD"]
@@ -62,7 +67,7 @@ def run_ssh(args, command):
 
 
 def fetch(args, remote, local):
-    cmd = ssh_prefix(args, "scp") + [f"{args.user}@{args.host}:{remote}", local]
+    cmd = ssh_prefix(args, "scp") + [f"{target(args)}:{remote}", local]
     env = dict(os.environ)
     if "BB10_PASSWORD" in env:
         env["SSHPASS"] = env["BB10_PASSWORD"]
@@ -75,18 +80,30 @@ def fetch(args, remote, local):
 
 
 def newest_remote(args):
-    """Return (path, mtime) of the newest image under the remote dir."""
+    """Return the newest image path under the remote dir, or None.
+
+    BB10's shell is a small busybox-style one, so only plain `find -type f`
+    and `ls -t` are used; the image filter happens here.
+    """
     d = shlex.quote(args.remote_dir)
-    # BB10's shell lacks GNU find -printf; use ls -t on the matches.
-    r = run_ssh(args, f"find {d} -type f {IMAGE_FIND} | while read f; do echo \"$f\"; done")
-    if r.returncode != 0:
-        raise RuntimeError(f"ssh failed: {r.stderr.strip() or r.stdout.strip()}")
-    files = [l for l in r.stdout.splitlines() if l.strip()]
+    r = run_ssh(args, f"find {d} -type f 2>/dev/null")
+    if r.returncode != 0 and not r.stdout.strip():
+        raise RuntimeError(f"ssh failed: {r.stderr.strip() or 'no output'}")
+    files = [l.strip() for l in r.stdout.splitlines()
+             if l.strip().lower().endswith((".png", ".jpg", ".jpeg"))]
     if not files:
         return None
-    quoted = " ".join(shlex.quote(f) for f in files)
-    r = run_ssh(args, f"ls -t {quoted} | head -1")
-    return r.stdout.strip() or None
+    best = None
+    # ls -t on a few hundred names can exceed the command line, so batch.
+    for i in range(0, len(files), 100):
+        quoted = " ".join(shlex.quote(f) for f in files[i:i + 100])
+        top = run_ssh(args, f"ls -t {quoted} | head -1").stdout.strip()
+        if top and best is None:
+            best = top
+        elif top:
+            both = run_ssh(args, f"ls -t {shlex.quote(best)} {shlex.quote(top)} | head -1")
+            best = both.stdout.strip() or best
+    return best
 
 
 def parse(path):
@@ -124,6 +141,14 @@ def finish_image(src, dst, width):
             return
     with open(src, "rb") as a, open(dst, "wb") as b:
         b.write(a.read())
+
+
+def cmd_find(args):
+    """List image files under a remote dir, newest first (to find where
+    the phone saves screenshots)."""
+    d = shlex.quote(args.remote_dir)
+    r = run_ssh(args, f"ls -lt {d} 2>&1 | head -15")
+    print(r.stdout or r.stderr)
 
 
 def cmd_run(args):
@@ -177,7 +202,7 @@ def cmd_run(args):
 def cmd_ping(args):
     r = run_ssh(args, "echo ok")
     if r.returncode == 0 and "ok" in r.stdout:
-        print(f"Phone reachable at {args.user}@{args.host}.")
+        print(f"Phone reachable at {target(args)}.")
         return
     sys.exit(f"Cannot reach the phone: {r.stderr.strip() or 'no answer'}")
 
@@ -195,9 +220,13 @@ def main():
     r.add_argument("--from", dest="from_shot")
     r.add_argument("--dry-run", action="store_true")
     r.set_defaults(fn=cmd_run)
+    sub.add_parser("ls", help="list the newest files in --remote-dir").set_defaults(fn=cmd_find)
     sub.add_parser("ping", help="check the SSH link").set_defaults(fn=cmd_ping)
     args = p.parse_args()
-    args.fn(args)
+    try:
+        args.fn(args)
+    except RuntimeError as e:
+        sys.exit(str(e))
 
 
 if __name__ == "__main__":
