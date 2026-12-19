@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Collect documentation screenshots from a BlackBerry 10 phone running
+Vaachak Leisure.
+
+BB10 has no supported way to press on-screen controls from a computer, so
+this is a guided run: the script reads a shot list, tells you which screen
+to open, waits for you to press Volume Up + Down (the phone's own
+screenshot shortcut), then copies the newest screenshot off the phone over
+SSH and names it for the shot list. It never touches the app.
+
+    scripts/bb10-screenshots.py run docs/screenshots/screens.txt --out docs/screenshots
+    scripts/bb10-screenshots.py run docs/screenshots/screens.txt --dry-run
+    scripts/bb10-screenshots.py run docs/screenshots/screens.txt --from reader-text
+    scripts/bb10-screenshots.py ping
+
+Setup: Settings > Security and Privacy > Development Mode on (note the IP;
+USB is 169.254.0.1). Needs `ssh` and `scp`, with a key already accepted by
+the phone, or `sshpass` plus BB10_PASSWORD in the environment. Pillow is
+optional: with it, shots are resized to --width (default 360, a crisp size
+for the README and user guide; use 0 to keep the full 720x1280).
+
+Shot list: one command per line; blank lines and # comments are skipped.
+
+    shot <name> <instruction...>   show the instruction, wait for Enter,
+                                   then fetch the new screenshot as <name>.png
+    note <text...>                 print a reminder (setup steps)
+    pause                          wait for Enter without taking a shot
+
+The default shot directory is /accounts/1000/shared/camera (where BB10
+saves screenshots); change it with --remote-dir if your OS build differs.
+"""
+import argparse
+import os
+import shlex
+import subprocess
+import sys
+import time
+
+DEFAULT_HOST = "169.254.0.1"
+DEFAULT_USER = "devuser"
+DEFAULT_REMOTE_DIR = "/accounts/1000/shared/camera"
+IMAGE_FIND = r"\( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' \)"
+
+
+def ssh_prefix(args, tool):
+    prefix = []
+    if os.environ.get("BB10_PASSWORD"):
+        prefix = ["sshpass", "-e"]
+    base = [tool, "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=8"]
+    return prefix + base
+
+
+def run_ssh(args, command):
+    cmd = ssh_prefix(args, "ssh") + [f"{args.user}@{args.host}", command]
+    env = dict(os.environ)
+    if "BB10_PASSWORD" in env:
+        env["SSHPASS"] = env["BB10_PASSWORD"]
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, env=env)
+    except FileNotFoundError as e:
+        sys.exit(f"Missing tool: {e.filename} (install openssh-client, and sshpass if using BB10_PASSWORD).")
+
+
+def fetch(args, remote, local):
+    cmd = ssh_prefix(args, "scp") + [f"{args.user}@{args.host}:{remote}", local]
+    env = dict(os.environ)
+    if "BB10_PASSWORD" in env:
+        env["SSHPASS"] = env["BB10_PASSWORD"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    except FileNotFoundError as e:
+        sys.exit(f"Missing tool: {e.filename}.")
+    if r.returncode != 0:
+        raise RuntimeError(f"scp failed: {r.stderr.strip()}")
+
+
+def newest_remote(args):
+    """Return (path, mtime) of the newest image under the remote dir."""
+    d = shlex.quote(args.remote_dir)
+    # BB10's shell lacks GNU find -printf; use ls -t on the matches.
+    r = run_ssh(args, f"find {d} -type f {IMAGE_FIND} | while read f; do echo \"$f\"; done")
+    if r.returncode != 0:
+        raise RuntimeError(f"ssh failed: {r.stderr.strip() or r.stdout.strip()}")
+    files = [l for l in r.stdout.splitlines() if l.strip()]
+    if not files:
+        return None
+    quoted = " ".join(shlex.quote(f) for f in files)
+    r = run_ssh(args, f"ls -t {quoted} | head -1")
+    return r.stdout.strip() or None
+
+
+def parse(path):
+    steps = []
+    with open(path, encoding="utf-8") as fh:
+        for n, raw in enumerate(fh, 1):
+            line = raw.split("#", 1)[0].strip() if not raw.lstrip().startswith("note") else raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(None, 2)
+            cmd = parts[0]
+            if cmd == "shot" and len(parts) >= 2:
+                steps.append(("shot", parts[1], parts[2] if len(parts) > 2 else ""))
+            elif cmd == "note":
+                steps.append(("note", "", line[4:].strip()))
+            elif cmd == "pause":
+                steps.append(("pause", "", ""))
+            else:
+                sys.exit(f"{path}:{n}: cannot read '{raw.strip()}'")
+    return steps
+
+
+def finish_image(src, dst, width):
+    if width and width > 0:
+        try:
+            from PIL import Image
+        except ImportError:
+            print("  (Pillow not installed; keeping full size)")
+        else:
+            with Image.open(src) as im:
+                im = im.convert("RGB")
+                if im.width > width:
+                    im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
+                im.save(dst, "PNG", optimize=True)
+            return
+    with open(src, "rb") as a, open(dst, "wb") as b:
+        b.write(a.read())
+
+
+def cmd_run(args):
+    steps = parse(args.script)
+    shots = [s[1] for s in steps if s[0] == "shot"]
+    if len(set(shots)) != len(shots):
+        sys.exit("Shot names must be unique.")
+    if args.from_shot and args.from_shot not in shots:
+        sys.exit(f"No shot called {args.from_shot}.")
+    skipping = bool(args.from_shot)
+    os.makedirs(args.out, exist_ok=True)
+    total = len(shots)
+    done = 0
+    for kind, name, text in steps:
+        if skipping and not (kind == "shot" and name == args.from_shot):
+            continue
+        skipping = False
+        if kind == "note":
+            print(f"\nNOTE: {text}")
+            continue
+        if kind == "pause":
+            if not args.dry_run:
+                input("Press Enter to continue... ")
+            continue
+        done += 1
+        print(f"\n[{done}/{total}] {name}.png\n  Open: {text}")
+        if args.dry_run:
+            continue
+        before = newest_remote(args)
+        input("  Press Volume Up + Down on the phone, then Enter... ")
+        after = None
+        for _ in range(6):  # the file can take a moment to land
+            after = newest_remote(args)
+            if after and after != before:
+                break
+            time.sleep(1)
+        if not after or after == before:
+            print("  No new screenshot found; try again.")
+            if input("  Retry this shot? [Y/n] ").strip().lower() != "n":
+                steps.insert(steps.index((kind, name, text)) + 1, (kind, name, text))
+                done -= 1
+            continue
+        tmp = os.path.join(args.out, f".{name}.raw")
+        fetch(args, after, tmp)
+        finish_image(tmp, os.path.join(args.out, f"{name}.png"), args.width)
+        os.remove(tmp)
+        print(f"  saved {os.path.join(args.out, name + '.png')}")
+    print("\nDone." if not args.dry_run else f"\n{total} shots listed.")
+
+
+def cmd_ping(args):
+    r = run_ssh(args, "echo ok")
+    if r.returncode == 0 and "ok" in r.stdout:
+        print(f"Phone reachable at {args.user}@{args.host}.")
+        return
+    sys.exit(f"Cannot reach the phone: {r.stderr.strip() or 'no answer'}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--host", default=os.environ.get("BB10_HOST", DEFAULT_HOST))
+    p.add_argument("--user", default=os.environ.get("BB10_USER", DEFAULT_USER))
+    p.add_argument("--remote-dir", default=DEFAULT_REMOTE_DIR)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="walk a shot list")
+    r.add_argument("script")
+    r.add_argument("--out", default="docs/screenshots")
+    r.add_argument("--width", type=int, default=360)
+    r.add_argument("--from", dest="from_shot")
+    r.add_argument("--dry-run", action="store_true")
+    r.set_defaults(fn=cmd_run)
+    sub.add_parser("ping", help="check the SSH link").set_defaults(fn=cmd_ping)
+    args = p.parse_args()
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

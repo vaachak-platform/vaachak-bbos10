@@ -1,0 +1,32 @@
+# Shot list for scripts/bb10-screenshots.py (Vaachak Leisure 1.0.x).
+# Use a Leap (720x1280). Install the release package, then:
+
+note Copy a few EPUBs (one Hindi or Tamil), TXT files, an M4B and a folder of MP3s to the phone (see README, "Where to put files"). Use the Paper page colour in Settings. Tap Rescan in Books and Audiobooks.
+pause
+
+shot books-recent       Books tab, Recent view, with Continue Reading at the top
+shot books-all          Books tab, All view
+shot books-menu         Touch and hold a book to show its menu
+shot books-search       Books tab, search open with a few letters typed
+shot reader-page        Open an English book, show a page with the controls hidden
+shot reader-controls    Same book, tap the centre once to show the controls and progress slider
+shot reader-indic       Open a Hindi or Tamil book, show a page
+shot reader-contents    Reader, Contents sheet
+shot reader-bookmarks   Reader, Bookmarks sheet with one bookmark added
+shot reader-search      Reader, Search inside the book with results showing
+shot reader-text        Reader, Text panel (size, spacing, margins) with the live preview
+shot reader-night       Reader, Night page colour
+shot reader-dictionary  Touch and hold a word with a dictionary installed
+shot catalogs           Catalogs tab
+shot catalog-feed       Open Project Gutenberg and show a feed with covers
+shot catalog-add        Add catalog sheet
+shot audio-shelf        Audiobooks tab, Continue view
+shot audio-all          Audiobooks tab, All view
+shot audio-player       Open an audiobook, player page playing
+shot audio-chapters     Player, Chapters sheet
+shot audio-speed-sleep  Player, speed and sleep timer options
+shot audio-mini         Leave the player; show the mini player over the shelf
+shot settings           Settings tab, top
+shot settings-audio     Settings tab, scrolled to the audiobook skip lengths
+shot settings-about     Settings tab, scrolled to About
+shot active-frame       Minimise the app; show the Active Frame on the home screen
