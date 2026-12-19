@@ -30,6 +30,10 @@ and the project uses [Semantic Versioning](https://semver.org/).
   an `ls` command to locate the screenshot folder, and `--user ''` defers to
   `~/.ssh/config`.
 
+- Audiobooks: a file that could not be read when first scanned (for example
+  copied with the wrong owner) was remembered as 0:00 long and stayed that
+  way after the permissions were fixed. Failed probes are no longer cached.
+
 ### Planned
 
 - Comics: a CBZ reader with page-by-page and webtoon scrolling (next release).
