@@ -8,11 +8,28 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [1.1.1] - 2026-12-22
 
+### Added
+
+- Highlight asks for a category (General, Research, Quotes, Characters or
+  Recap) before it marks the text. Notes had them already.
+
+### Changed
+
+- Selecting a word no longer searches the dictionary. **Define** is now one of
+  the buttons, beside Highlight, Note, Ask AI and Copy, and only it searches.
+- Dictionary search is much quicker. The word list is kept in the phone's
+  memory and searched there, and a search no longer waits for pages being
+  prepared. Dictionaries are made ready when a book opens.
+- `.dict.dz` dictionaries are read as they are, without being unpacked, so
+  they need no extra space. (A plain gzip file renamed to `.dict.dz` is still
+  unpacked once.)
+- A word with several entries, such as a noun and a verb, shows all of them.
+
 ### Fixed
 
 - The dictionary card filled the whole screen, with no way to leave it. It is
-  now a small card beside the word, a long definition scrolls inside it, and
-  it has a Close button.
+  now a small card with a close button, and a long definition scrolls inside
+  it.
 
 ## [1.1.0] - 2026-12-22
 

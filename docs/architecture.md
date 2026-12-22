@@ -68,6 +68,18 @@ containers over the page (`SelectionLayer`), so dragging does not redraw it.
 Highlights are kept in `data/highlights.json`, written to a new file that
 then replaces the old one.
 
+## Dictionaries
+
+Sticky searches a StarDict word list on the card for every word, in small
+buffers, because it has little memory. The phone has plenty, so
+`engine/src/vaachak_dictionary.cpp` is written for it: the `.idx` is read into
+memory once and a lookup is a binary search there, then one short read of the
+definition. A `.dict.dz` is read in place through dictzip's table of chunks.
+Only sticky's rules for word endings ("running" to "run") are shared. It has
+its own lock and does not use the engine's storage layer, so a lookup never
+waits for a page being laid out. `BookReader` loads the word lists on a worker
+thread when a book opens, and searches only when Define is tapped.
+
 ## Covers and comics
 
 `CoverStore` asks the engine for an EPUB's cover (`vaachak_epub_cover`) or a

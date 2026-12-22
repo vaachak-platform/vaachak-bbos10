@@ -282,16 +282,25 @@ VAACHAK_API int vaachak_epub_cover(const char* path, const char* dest_path);
 
 /*
  * StarDict dictionary lookup. dict_base is the dictionary's path without
- * extension (".../Webster/webster" for webster.ifo/.idx/.dict[.dz]), as a
- * logical path under storage_root. Tries the word as given, its stems
- * (e.g. "running" -> "run") and the .syn alternate forms. Writes the
- * matched headword and the definition (HTML when *is_html is set, else
- * plain text). Returns the definition's length, 0 when not found, or a
- * negative error. Needs vaachak_engine_init.
+ * extension (".../Webster/webster" for webster.ifo/.idx/.dict[.dz]), a real
+ * path on the device. Tries the word as given, its .syn alternate forms and
+ * its stems (e.g. "running" -> "run"). Writes the matched headword and the
+ * definition (HTML when *is_html is set, else plain text); a word with
+ * several entries gets them all. Returns the definition's length, 0 when not
+ * found, or a negative error.
+ *
+ * These calls need no vaachak_engine_init and may run on any thread, also
+ * while the engine is busy with a page.
  */
 VAACHAK_API int vaachak_dictionary_lookup(const char* dict_base, const char* word, char* headword_out,
                                           size_t headword_size, char* definition_out, size_t definition_size,
                                           int* is_html);
+
+/*
+ * Reads a dictionary's word list into memory, where it stays for later
+ * lookups. Optional: the first lookup does it too, and takes that much longer.
+ */
+VAACHAK_API int vaachak_dictionary_prepare(const char* dict_base);
 
 /* The dictionary's name from its .ifo, or "" when it has none. */
 VAACHAK_API int vaachak_dictionary_name(const char* dict_base, char* name_out, size_t name_size);

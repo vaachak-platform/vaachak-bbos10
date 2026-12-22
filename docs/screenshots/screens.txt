@@ -16,8 +16,10 @@ shot reader-bookmarks   Reader, Bookmarks sheet with one bookmark added
 shot reader-search      Reader, Search inside the book with results showing
 shot reader-text        Reader, Text panel (size, spacing, margins) with the live preview
 shot reader-night       Reader, Night page colour
-shot reader-dictionary  Touch and hold a word with a dictionary installed
+shot reader-dictionary  With a dictionary installed, touch and hold a word and tap Define, so its meaning shows
 shot reader-selection   Touch and hold a word and drag over a sentence, so the handles and buttons show
+shot reader-category    Same selection, tap Highlight, so the categories show
+shot reader-note        Select some text, tap Note, choose a category and type a short note
 shot reader-highlights  Reader menu, Highlights & notes, with two or three saved
 shot reader-ask-ai      Select a sentence, Ask AI, Explain, with the answer showing
 shot highlights         Highlights & notes tab

@@ -12,6 +12,7 @@ SSH and names it for the shot list. It never touches the app.
     scripts/bb10-screenshots.py run docs/screenshots/screens.txt --dry-run
     scripts/bb10-screenshots.py run docs/screenshots/screens.txt --from reader-text
     scripts/bb10-screenshots.py run docs/screenshots/screens.txt --only audio-player
+    scripts/bb10-screenshots.py run docs/screenshots/screens.txt --missing
     scripts/bb10-screenshots.py ping
 
 Setup: Settings > Security and Privacy > Development Mode on (note the IP;
@@ -166,6 +167,12 @@ def cmd_run(args):
     only = set(args.only.split(",")) if args.only else None
     if only and not only <= set(shots):
         sys.exit(f"No shot called {', '.join(sorted(only - set(shots)))}.")
+    if args.missing:
+        absent = {s for s in shots if not os.path.exists(os.path.join(args.out, f"{s}.png"))}
+        only = absent if only is None else only & absent
+        if not only:
+            print("Every shot has been taken.")
+            return
     skipping = bool(args.from_shot)
     os.makedirs(args.out, exist_ok=True)
     total = len(only) if only else len(shots)
@@ -231,6 +238,7 @@ def main():
     r.add_argument("--width", type=int, default=360)
     r.add_argument("--from", dest="from_shot")
     r.add_argument("--only", help="comma-separated shot names to take, e.g. reader-text,audio-player")
+    r.add_argument("--missing", action="store_true", help="take only the shots with no PNG in --out yet")
     r.add_argument("--dry-run", action="store_true")
     r.set_defaults(fn=cmd_run)
     sub.add_parser("ls", help="list the newest files in --remote-dir").set_defaults(fn=cmd_find)

@@ -65,8 +65,8 @@ The app opens on a tab menu: **Books**, **Catalogs**, **Comics**,
 - **Contents** jumps between chapters. **Bookmarks** lists your bookmarks
   and notes; **Search** looks inside the book.
 - Tap a note marker to read the footnote in a pop-up.
-- Touch and hold a word to select it. Its meaning from your StarDict
-  dictionaries appears with buttons to highlight, add a note, ask AI or copy.
+- Touch and hold a word to select it. Buttons appear to look it up in your
+  StarDict dictionaries, highlight it, add a note, ask AI or copy it.
   See [Selecting text](#selecting-text).
 - **Text** opens the reader settings with a live preview: page colour
   (Paper, Sepia, Night), font, eleven text sizes, alignment, line height,
@@ -86,16 +86,19 @@ The app opens on a tab menu: **Books**, **Catalogs**, **Comics**,
 ## Selecting text
 
 Touch and hold a word. Keep your finger down and move it to select more, or
-lift it and drag either blue handle. Tap elsewhere on the page, or
-**Close**, to let go.
+lift it and drag either blue handle. Tap elsewhere on the page to let go.
 
-- **Highlight** marks the text with the tag you used last. **Note** lets you
-  choose the tag (General, Research, Quotes, Characters or Recap) and write a
-  note. A highlight with a note is underlined.
-- Tap a highlight in the middle of the page to change its tag or note, or to
-  delete it.
+- **Define** looks a single word up in your dictionaries and shows its
+  meaning above the buttons. Nothing is looked up until you tap it. Tap the
+  cross to close the card.
+- **Highlight** asks for a category (General, Research, Quotes, Characters or
+  Recap) and marks the text.
+- **Note** marks the text too, with a category and a note you write. Text
+  with a note is underlined.
+- Tap a highlight in the middle of the page to change its category or note,
+  or to delete it.
 - **Highlights & notes** in the reader's menu lists the ones in this book;
-  the **Highlights & notes** tab has every book's, by tag, with search. Tap
+  the **Highlights & notes** tab has every book's, by category, with search. Tap
   one to go to it.
 - **Copy** puts the text on the clipboard.
 

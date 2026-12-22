@@ -69,7 +69,8 @@ OTHER_FILES += \
     $$quote($$BASEDIR/assets/IconAction.qml) \
     $$quote($$BASEDIR/assets/NoteSheet.qml) \
     $$quote($$BASEDIR/assets/SelectionCard.qml) \
-    $$quote($$BASEDIR/assets/web/select.js)
+    $$quote($$BASEDIR/assets/web/select.js) \
+    $$quote($$BASEDIR/assets/CategoryButtons.qml)
 
 INCLUDEPATH += $$quote($$BASEDIR/src)
 

@@ -9,6 +9,7 @@ python3 scripts/bb10-screenshots.py run docs/screenshots/screens.txt --dry-run  
 python3 scripts/bb10-screenshots.py run docs/screenshots/screens.txt             # capture
 python3 scripts/bb10-screenshots.py run docs/screenshots/screens.txt --from reader-text   # carry on from a shot
 python3 scripts/bb10-screenshots.py run docs/screenshots/screens.txt --only audio-player,reader-text   # just these
+python3 scripts/bb10-screenshots.py run docs/screenshots/screens.txt --missing   # the ones not taken yet
 ```
 
 It is a guided run, because BB10 cannot be tapped from a computer. For each

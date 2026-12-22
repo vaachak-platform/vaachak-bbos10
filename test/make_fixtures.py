@@ -113,3 +113,36 @@ with open(os.path.join(folder, "test.idx"), "wb") as f:
 with open(os.path.join(folder, "test.ifo"), "w") as f:
     f.write("StarDict's dict ifo file\nversion=2.4.2\nwordcount=%d\nidxfilesize=%d\n"
             "bookname=Tiny Test Dictionary\nsametypesequence=m\n" % (len(words), len(index)))
+
+
+# A harder one: words out of order, one with two entries, another form in a
+# .syn, 64-bit offsets, HTML, a picture between the texts, and definitions in
+# a dictzip file with chunks small enough that they span several.
+def dictzip(raw, size):
+    packer = zlib.compressobj(9, zlib.DEFLATED, -15)
+    chunks = [packer.compress(raw[at:at + size]) + packer.flush(zlib.Z_FULL_FLUSH) for at in range(0, len(raw), size)]
+    table = struct.pack("<HHH", 1, size, len(chunks)) + b"".join(struct.pack("<H", len(c)) for c in chunks)
+    extra = b"RA" + struct.pack("<H", len(table)) + table
+    return (b"\x1f\x8b\x08\x0c" + bytes(6) + struct.pack("<H", len(extra)) + extra + b"hard.dict\0" + b"".join(chunks) +
+            packer.flush() + struct.pack("<II", zlib.crc32(raw), len(raw)))
+
+
+folder = os.path.join(sd, "dict", "hard")
+os.makedirs(folder, exist_ok=True)
+long_text = " ".join("part%d" % i for i in range(400))
+entries = [("zeal", "keenness"), ("Bank", "a family name"), ("bank", "the side of a river"),
+           ("bank", "a place for money"), ("go", "to move along"), ("long", long_text)]
+data, index = b"", b""
+for word, meaning in entries:
+    body = b"P" + struct.pack(">I", 3) + b"\0\1\2" + b"h<b>" + meaning.encode() + b"</b>\0"
+    index += word.encode() + b"\0" + struct.pack(">QI", len(data), len(body))
+    data += body
+with open(os.path.join(folder, "hard.dict.dz"), "wb") as f:
+    f.write(dictzip(data, 100))
+with open(os.path.join(folder, "hard.idx"), "wb") as f:
+    f.write(index)
+with open(os.path.join(folder, "hard.syn"), "wb") as f:
+    f.write(b"went\0" + struct.pack(">I", 4))
+with open(os.path.join(folder, "hard.ifo"), "w") as f:
+    f.write("StarDict's dict ifo file\nversion=3.0.0\nwordcount=%d\nidxfilesize=%d\nidxoffsetbits=64\n"
+            "bookname=Hard Test Dictionary\n" % (len(entries), len(index)))
