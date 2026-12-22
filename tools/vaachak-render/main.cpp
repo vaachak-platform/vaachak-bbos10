@@ -20,6 +20,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -43,18 +44,28 @@ int main(int argc, char** argv) {
     return rc == VAACHAK_OK ? 0 : 1;
   }
   if (argc == 5 && std::string(argv[1]) == "--dict") {
-    vaachak_layout dictLayout{720, 1280, 48, 1, 1};
-    if (vaachak_engine_init(argv[2], nullptr, &dictLayout) != VAACHAK_OK) return 1;
+    // Only a dictionary that is there under the storage root is opened.
+    if (chdir(argv[2]) != 0) return 1;
+    std::string base;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(".")) {
+      std::filesystem::path found = entry.path();  // "./dict/test/test.idx"
+      if (found.extension() != ".idx") continue;
+      found.replace_extension();
+      if (found.string().substr(1) == argv[3]) base = found.string();
+    }
+    if (base.empty()) {
+      fprintf(stderr, "no dictionary %s under %s\n", argv[3], argv[2]);
+      return 1;
+    }
     char name[128];
-    vaachak_dictionary_name(argv[3], name, sizeof name);
+    vaachak_dictionary_name(base.c_str(), name, sizeof name);
     char headword[128];
     std::vector<char> definition(16384);
     int html = 0;
-    const int n = vaachak_dictionary_lookup(argv[3], argv[4], headword, sizeof headword, definition.data(),
+    const int n = vaachak_dictionary_lookup(base.c_str(), argv[4], headword, sizeof headword, definition.data(),
                                             definition.size(), &html);
     std::printf("dictionary: %s\nlookup %s: %d (html %d) headword %s\n%.400s\n", name, argv[4], n, html, headword,
                 n > 0 ? definition.data() : "");
-    vaachak_engine_shutdown();
     return n > 0 ? 0 : 1;
   }
   const std::string mode = argc > 1 ? argv[1] : "";

@@ -178,6 +178,11 @@ def note_icons():
         line(d, [(9, 11.5), (16, 4), (20, 8), (12.5, 15), (9, 15), (9, 11.5)])
         line(d, [(4, 20), (20, 20)])
         save(img, name)
+    img, d = canvas()  # a book with a letter: the dictionary
+    line(d, [(5, 4), (19, 4), (19, 20), (5, 20), (5, 4)])
+    line(d, [(8.5, 4), (8.5, 20)])
+    line(d, [(11, 15.5), (13.7, 8.5), (16.4, 15.5)]); line(d, [(12, 13.2), (15.4, 13.2)])
+    save(img, "ic_define.png")
     img, d = canvas()  # a page with writing
     line(d, [(5, 3.5), (15, 3.5), (19, 7.5), (19, 20.5), (5, 20.5), (5, 3.5)])
     line(d, [(9, 11), (15, 11)]); line(d, [(9, 15.5), (15, 15.5)])

@@ -49,14 +49,27 @@ if "$render" --dict "$sd" /dict/test/test zebra >"$work/d3.log"; then
   echo "zebra should not be found" >&2
   exit 1
 fi
-# A .dict.dz with no .dict is unpacked beside itself on the first lookup (the
-# phone's root folder is read-only, so sticky's scratch file cannot be made).
+# Plain gzip has no table of chunks to read it by, so it is unpacked beside
+# itself on the first lookup.
 mkdir -p "$sd/dict/testz"
 for ext in idx ifo; do cp "$sd/dict/test/test.$ext" "$sd/dict/testz/test.$ext"; done
 gzip -c "$sd/dict/test/test.dict" >"$sd/dict/testz/test.dict.dz"
 "$render" --dict "$sd" /dict/testz/test Running >"$work/d4.log"
 expect "headword run" "$work/d4.log"
 cmp "$sd/dict/test/test.dict" "$sd/dict/testz/test.dict"
+# dictzip is read where it is; see make_fixtures.py for what else is in here.
+"$render" --dict "$sd" /dict/hard/hard bank >"$work/d5.log"
+expect "headword bank" "$work/d5.log"
+expect "the side of a river" "$work/d5.log"
+expect "a place for money" "$work/d5.log"
+expect "a family name" "$work/d5.log"
+"$render" --dict "$sd" /dict/hard/hard Went >"$work/d6.log"
+expect "headword go" "$work/d6.log"
+"$render" --dict "$sd" /dict/hard/hard long >"$work/d7.log"
+expect "lookup long: 3096 (html 1)" "$work/d7.log"
+"$render" --dict "$sd" /dict/hard/hard ZEAL >"$work/d8.log"
+expect "keenness" "$work/d8.log"
+test ! -e "$sd/dict/hard/hard.dict"
 
 # Covers and comics: files straight out of the archives, onto the storage.
 mkdir -p "$sd/out"

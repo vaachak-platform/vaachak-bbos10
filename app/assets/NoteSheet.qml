@@ -1,6 +1,6 @@
 import bb.cascades 1.3
 
-// A highlight's tag and note: for the text just selected, or for one saved
+// A highlight's category (its tag) and note: for the text just selected, or for one saved
 // before (which can also be deleted here).
 Sheet {
     id: sheet
@@ -67,7 +67,7 @@ Sheet {
                 }
                 DropDown {
                     id: tagPicker
-                    title: qsTr("Tag")
+                    title: qsTr("Category")
                     topMargin: 24
                     // The same tags as the Android app, in HighlightStore's order.
                     Option { text: qsTr("General"); value: "General" }

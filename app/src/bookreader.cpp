@@ -322,7 +322,6 @@ BookReader::BookReader(HighlightStore* highlights, QObject* parent)
       m_searchCancel(0),
       m_searchGeneration(0),
       m_searching(false),
-      m_dictionariesScanned(false),
       m_lookingUp(false),
       m_dictionaryWatcher(new QFutureWatcher<QVariantMap>(this)),
       m_previewWatcher(new QFutureWatcher<QByteArray>(this)),
@@ -656,7 +655,6 @@ void BookReader::close() {
   m_waitingForAhead = false;
   m_watcher->waitForFinished();
   m_aheadWatcher->waitForFinished();
-  m_dictionaryWatcher->waitForFinished();
   if (m_book) {
     saveProgress();
     QMutexLocker lock(&engineMutex());
@@ -813,6 +811,7 @@ void BookReader::onJobFinished() {
     emit bookChanged();
     emit bookmarksChanged();
     emit bookOpened(m_path, m_title, m_author);
+    prepareDictionaries();
   } else if (!m_book) {
     std::fflush(stderr);
     const QString why = lastEngineError();
@@ -1378,8 +1377,11 @@ void BookReader::onSearchHits(int generation, const QVariantList& hits, bool don
   }
 }
 
-void BookReader::rescanDictionaries() {
-  m_dictionaries.clear();
+namespace {
+
+// The dictionaries on the phone and its card, as paths without extension.
+QStringList findDictionaries() {
+  QStringList found;
   for (unsigned r = 0; r < sizeof(kDictionaryRoots) / sizeof(kDictionaryRoots[0]); ++r) {
     QStringList folders(QString::fromLatin1(kDictionaryRoots[r]));
     // The root and two levels below it: Dictionaries/<name>/[<inner>/]x.ifo
@@ -1390,7 +1392,7 @@ void BookReader::rescanDictionaries() {
         const QFileInfoList ifos = dir.entryInfoList(QStringList() << "*.ifo", QDir::Files, QDir::Name);
         for (int k = 0; k < ifos.size(); ++k) {
           const QString base = ifos.at(k).absolutePath() + "/" + ifos.at(k).completeBaseName();
-          if (QFile::exists(base + ".idx")) m_dictionaries << base;
+          if (QFile::exists(base + ".idx")) found << base;
         }
         const QFileInfoList subdirs = dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
         for (int k = 0; k < subdirs.size(); ++k) next << subdirs.at(k).absoluteFilePath();
@@ -1398,16 +1400,8 @@ void BookReader::rescanDictionaries() {
       folders = next;
     }
   }
-  m_dictionariesScanned = true;
-  emit dictionariesChanged();
+  return found;
 }
-
-bool BookReader::hasDictionary() const {
-  if (!m_dictionariesScanned) const_cast<BookReader*>(this)->rescanDictionaries();
-  return !m_dictionaries.isEmpty();
-}
-
-namespace {
 
 QString decodeEntity(const QString& name) {
   static const struct {
@@ -1503,28 +1497,39 @@ QString definitionHtml(const QByteArray& raw) {
   return "<html>" + out + "</html>";
 }
 
-QVariantMap dictionaryJob(const QString& word, const QStringList& dictionaries) {
+// Looks word up in each dictionary in turn. With no word, only gets the
+// dictionaries ready, so that the first lookup is as quick as the rest.
+// Does not touch the page engine, so it does not wait for its lock.
+QVariantMap dictionaryJob(const QString& word, const QStringList& known) {
   QVariantMap result;
+  // None known: look for them, as they may have been copied over since.
+  const QStringList dictionaries = known.isEmpty() ? findDictionaries() : known;
+  result["dictionaries"] = dictionaries;
   result["word"] = word;
   result["found"] = false;
-  const QByteArray w = word.toUtf8();
+  if (dictionaries.isEmpty()) result["noDictionary"] = true;
+  if (word.isEmpty()) {
+    for (int i = 0; i < dictionaries.size(); ++i) {
+      vaachak_dictionary_prepare(QFile::encodeName(dictionaries.at(i)).constData());
+    }
+    return result;
+  }
   QByteArray definition(32 * 1024, '\0');
   char headword[256];
+  // The engine ignores capitals in A to Z only; Qt knows the rest.
+  QStringList spellings(word);
+  if (word.toLower() != word) spellings << word.toLower();
   for (int i = 0; i < dictionaries.size(); ++i) {
     const QByteArray base = QFile::encodeName(dictionaries.at(i));
     int html = 0;
-    int n;
-    {
-      QMutexLocker lock(&engineMutex());
-      n = vaachak_dictionary_lookup(base.constData(), w.constData(), headword, sizeof(headword), definition.data(),
-                                    static_cast<size_t>(definition.size()), &html);
+    int n = 0;
+    for (int s = 0; s < spellings.size() && n <= 0; ++s) {
+      n = vaachak_dictionary_lookup(base.constData(), spellings.at(s).toUtf8().constData(), headword, sizeof(headword),
+                                    definition.data(), static_cast<size_t>(definition.size()), &html);
     }
     if (n <= 0) continue;
     char name[128];
-    {
-      QMutexLocker lock(&engineMutex());
-      vaachak_dictionary_name(base.constData(), name, sizeof(name));
-    }
+    vaachak_dictionary_name(base.constData(), name, sizeof(name));
     result["found"] = true;
     result["headword"] = QString::fromUtf8(headword);
     result["definition"] = definitionHtml(QByteArray(definition.constData(), n));
@@ -1536,25 +1541,36 @@ QVariantMap dictionaryJob(const QString& word, const QStringList& dictionaries) 
 
 }  // namespace
 
+void BookReader::prepareDictionaries() {
+  if (m_dictionaryWatcher->isRunning()) return;
+  m_dictionaryWatcher->setFuture(QtConcurrent::run(dictionaryJob, QString(), m_dictionaries));
+}
+
 void BookReader::lookUp(const QString& word) {
-  if (word.trimmed().isEmpty() || m_dictionaryWatcher->isRunning()) return;
-  if (!hasDictionary()) {
-    QVariantMap result;
-    result["word"] = word;
-    result["found"] = false;
-    result["noDictionary"] = true;
-    emit definitionReady(result);
-    return;
+  if (word.trimmed().isEmpty()) return;
+  m_wantedWord = word.trimmed();
+  if (!m_lookingUp) {
+    m_lookingUp = true;
+    emit lookingUpChanged();
   }
-  m_lookingUp = true;
-  emit lookingUpChanged();
-  m_dictionaryWatcher->setFuture(QtConcurrent::run(dictionaryJob, word.trimmed(), m_dictionaries));
+  // Otherwise onDefinitionFinished() goes on to it.
+  if (!m_dictionaryWatcher->isRunning()) {
+    m_dictionaryWatcher->setFuture(QtConcurrent::run(dictionaryJob, m_wantedWord, m_dictionaries));
+  }
 }
 
 void BookReader::onDefinitionFinished() {
+  const QVariantMap result = m_dictionaryWatcher->result();
+  m_dictionaries = result.value("dictionaries").toStringList();
+  if (m_wantedWord.isEmpty()) return;
+  if (result.value("word").toString() != m_wantedWord) {
+    m_dictionaryWatcher->setFuture(QtConcurrent::run(dictionaryJob, m_wantedWord, m_dictionaries));
+    return;
+  }
+  m_wantedWord.clear();
   m_lookingUp = false;
   emit lookingUpChanged();
-  emit definitionReady(m_dictionaryWatcher->result());
+  emit definitionReady(result);
 }
 
 // --- Selecting text and highlights -------------------------------------------

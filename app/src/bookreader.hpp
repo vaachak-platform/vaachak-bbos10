@@ -64,7 +64,6 @@ class BookReader : public QObject {
   // Search inside the book: results arrive in batches through searchResults.
   Q_PROPERTY(bool searching READ searching NOTIFY searchStateChanged)
   // StarDict dictionaries found in documents/Dictionaries (or on the card).
-  Q_PROPERTY(bool hasDictionary READ hasDictionary NOTIFY dictionariesChanged)
   Q_PROPERTY(bool lookingUp READ lookingUp NOTIFY lookingUpChanged)
   // The selected text: touch and hold a word, then drag. selectedWord is set
   // when it is a single word, without its punctuation. selectionLow is true
@@ -111,7 +110,6 @@ class BookReader : public QObject {
   QString paperColor() const;
   QString inkColor() const;
   bool searching() const { return m_searching; }
-  bool hasDictionary() const;
   bool lookingUp() const { return m_lookingUp; }
   bool hasSelection() const { return !m_selectedText.isEmpty(); }
   QString selectedText() const { return m_selectedText; }
@@ -157,7 +155,6 @@ class BookReader : public QObject {
   Q_INVOKABLE void cancelSearch();
   // Looks the word up in each dictionary in turn; answers with definitionReady.
   Q_INVOKABLE void lookUp(const QString& word);
-  Q_INVOKABLE void rescanDictionaries();
 
   // Selecting text, in page pixels. The page's selection is drawn into
   // layer, an empty Container with an AbsoluteLayout.
@@ -221,7 +218,6 @@ class BookReader : public QObject {
   void searchStateChanged();
   // A batch of {spine, page, chapter, snippet, before, match, after}.
   void searchResults(const QVariantList& results);
-  void dictionariesChanged();
   void lookingUpChanged();
   void selectionChanged();
   void highlightsChanged();
@@ -257,6 +253,7 @@ class BookReader : public QObject {
   void refreshPreview();
   QVariant previewPicture() const;
   void scanFonts();
+  void prepareDictionaries();
   void setWebChapter(int spine, double start);
   void loadBookInfo();
   float pageFraction() const;
@@ -332,7 +329,7 @@ class BookReader : public QObject {
   int m_searchGeneration;
   bool m_searching;
   QStringList m_dictionaries;  // StarDict base paths (no extension)
-  bool m_dictionariesScanned;
+  QString m_wantedWord;        // asked for and not answered yet
   bool m_lookingUp;
   QFutureWatcher<QVariantMap>* m_dictionaryWatcher;
   QFutureWatcher<QByteArray>* m_previewWatcher;

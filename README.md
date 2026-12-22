@@ -23,7 +23,7 @@ are supported by the layout.
   <img src="docs/screenshots/audio-player.png" width="170" alt="Audiobook player">
 </p>
 
-## What it does (1.1.0)
+## What it does (1.1.1)
 
 **Books**
 
@@ -35,8 +35,9 @@ are supported by the layout.
   height, letter and word spacing, margins, paragraph gap and indent,
   hyphenation, and the book's own styles on or off.
 - Contents, bookmarks, search inside the book and footnote pop-ups.
-- Touch and hold to select text: look a word up in your StarDict
-  dictionaries, highlight it with a tag and a note, copy it, or ask AI.
+- Touch and hold to select text: define a word from your StarDict
+  dictionaries, highlight it or add a note under a category, copy it, or ask
+  AI.
 - Highlights and notes from every book in one searchable list.
 - Optional Ask AI (Explain, Who?, Visualize, Recap) with your own Gemini key
   and Cloudflare image endpoint. Nothing is sent until you tap one of them.

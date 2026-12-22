@@ -5,7 +5,7 @@ import bb.system 1.0
 // forward, the middle to show or hide the controls. Swipes and the keyboard
 // (Space/N/P, T for contents, B for bookmark, S for search) also work. Tap a
 // note marker to read the note, or a highlight to see yours. Touch and hold a
-// word to select it and look it up; keep the finger down, or drag a handle,
+// word to select it; keep the finger down, or drag a handle,
 // to select more.
 Page {
     id: readerPage
@@ -122,8 +122,7 @@ Page {
         return true;
     }
 
-    function saveHighlight() {
-        var tag = noteSheet.lastTag;
+    function saveHighlight(tag) {
         if (reader.highlightSelection(tag, "") != "") {
             readerToast.body = qsTr("Highlighted (%1)").arg(tag);
             readerToast.show();
@@ -457,9 +456,10 @@ Page {
             visible: reader.hasSelection && readerPage.dragEnd == 0
             horizontalAlignment: HorizontalAlignment.Fill
             verticalAlignment: reader.selectionLow ? VerticalAlignment.Top : VerticalAlignment.Bottom
-            onHighlight: readerPage.saveHighlight()
+            onHighlight: readerPage.saveHighlight(tag)
             onNote: noteSheet.add()
             onAsk: askSheet.about(reader.selectedText)
+            onClose: reader.clearSelection()
             onCopy: {
                 reader.copySelection();
                 reader.clearSelection();
