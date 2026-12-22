@@ -6,9 +6,42 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Planned
+## [1.1.0] - 2026-12-22
 
-- Comics: a CBZ reader with page-by-page and webtoon scrolling (next release).
+### Added
+
+- Book covers in Books, on the Continue Reading card and in the Active Frame.
+  They are taken from the EPUB in the background; a book without one keeps
+  its coloured card.
+- Selecting text: touch and hold a word, then drag, or drag the two handles.
+  The selection is shown on the page, with the dictionary's definition for a
+  single word and buttons to highlight, add a note, ask AI or copy. It also
+  works in books in Indian languages.
+- Highlights and notes, with the same tags as Vaachak Leisure for Android
+  (General, Research, Quotes, Characters, Recap). They stay on their words
+  when the font or its size changes. A new tab lists them from every book,
+  with search, and each book has its own list in the reader's menu.
+- Ask AI, as in the Android app: Explain, Who?, Visualize and Recap. It uses
+  your own Google Gemini key and model, and your own Cloudflare image
+  endpoint for Visualize, set up in Settings. Nothing is sent until you tap
+  one of them, and an offline switch turns it all off.
+- Comics: a colour reader for CBZ files with covers, whole page, full width
+  and long strip (webtoon) views, pinch to zoom, right-to-left reading for
+  manga, and the page remembered for each comic.
+
+### Changed
+
+- The reader makes use of the phone rather than keeping to what an e-ink
+  reader can do: pictures in books are in colour and full resolution, text
+  edges are smoother, and the next and previous pages are drawn ahead so
+  that turning a page is immediate.
+- "Laying out" and "Looking up" are shown on a dark card with a matching
+  progress ring, and only when there is a wait.
+
+### Fixed
+
+- Stray characters such as "â€¦" in the reader's loading message and page
+  labels: the app's own text was read in the wrong encoding.
 
 ## [1.0.2] - 2026-12-19
 
@@ -161,7 +194,8 @@ The first stable release: Books, Catalogs and Audiobooks are complete.
 - First build: the vaachak-sticky reading engine cross-compiled for BB10 and
   EPUBs opening on the BlackBerry Leap.
 
-[Unreleased]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/vaachak-platform/vaachak-bbos10/releases/tag/v1.0.0

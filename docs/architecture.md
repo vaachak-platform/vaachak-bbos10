@@ -4,7 +4,8 @@
 ┌──────────────────────────── VaachakLeisure.bar ────────────────────────────┐
 │  Cascades UI (QML)  Books | Catalogs | Comics | Audiobooks | Settings      │
 │  Qt 4.8 C++03 (app/src) ── GCC 4.6 from the BB10 NDK                        │
-│    LibraryModel  BookReader  Catalog  AudioLibrary  AudioPlayer            │
+│    LibraryModel  BookReader  HighlightStore  Assistant  ComicReader       │
+│    CoverStore    Catalog     AudioLibrary    AudioPlayer                   │
 │        │ plain C calls only                    │ bb::multimedia            │
 │        ▼                                       ▼                            │
 │  vaachak_engine.h ── libvaachak_engine.so     MediaPlayer, NowPlaying       │
@@ -47,6 +48,42 @@ pages out at three times the screen size and averages each 3x3 block down to
 Scripts that need shaping (Devanagari, Gujarati, Bengali, Tamil, ...) are
 shown through the system WebView instead, paginated with CSS columns and
 styled from the same reader settings.
+
+The engine draws a page's text and says where its pictures and words are
+(`vaachak_book_page_images`, `vaachak_book_page_words`). `composePage`
+(`app/src/pagecanvas.cpp`) then colours the text, draws the pictures from the
+book's own files in full colour, and paints highlights. `BookReader` keeps the
+next and previous pages ready, drawn on a worker thread.
+
+## Selecting text and highlights
+
+A place in a chapter is the number of characters before it that are not
+spaces. It does not depend on the layout, so a highlight stays on its words
+when the font, its size or the margins change, and
+`vaachak_book_page_for_offset` finds its page again. The web view counts in
+the same way in `app/assets/web/select.js`, which reports selections to QML
+and draws highlights there. The selection itself is a layer of Cascades
+containers over the page (`SelectionLayer`), so dragging does not redraw it.
+
+Highlights are kept in `data/highlights.json`, written to a new file that
+then replaces the old one.
+
+## Covers and comics
+
+`CoverStore` asks the engine for an EPUB's cover (`vaachak_epub_cover`) or a
+CBZ's first page and keeps a small JPEG in `data/covers`. `ComicReader` takes
+one page at a time out of the CBZ, decodes it with `QImageReader` at a size
+that suits the screen, and keeps a few pages around the current one. The long
+strip is a list of tiles, so only the ones near the screen are in memory.
+
+## Ask AI
+
+`Assistant` sends the same prompts as the Android app to Gemini, or to the
+reader's own Cloudflare endpoint for pictures, through `vaachak_http_request`.
+That accepts only https, checks the server against the bundled CA list, and
+does not follow redirects, so a key goes nowhere else. Keys are kept in the
+app's private settings, unencrypted (as on any rooted phone, root can read
+them), and are never logged.
 
 ## Audiobooks
 
