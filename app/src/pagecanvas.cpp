@@ -63,8 +63,7 @@ void drawPicture(bb::ImageData& data, const PagePicture& picture, int width, int
 }
 
 bool sameLine(const QRect& line, const QRect& word) {
-  const int overlap =
-      qMin(line.y() + line.height(), word.y() + word.height()) - qMax(line.y(), word.y());
+  const int overlap = qMin(line.y() + line.height(), word.y() + word.height()) - qMax(line.y(), word.y());
   // The second test keeps table cells and columns apart.
   return 2 * overlap > qMin(line.height(), word.height()) && word.x() >= line.x() + line.width() - 4 &&
          word.x() - (line.x() + line.width()) < 3 * word.height();

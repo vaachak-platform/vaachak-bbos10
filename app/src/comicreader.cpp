@@ -98,9 +98,10 @@ ComicReader::Picture pictureJob(PictureRequest req) {
   const QImage image = loadPicture(original, box, false);
   QFile::remove(original);
   if (image.isNull()) {
-    result.error = req.name.endsWith(QLatin1String(".webp"), Qt::CaseInsensitive)
-                       ? ComicReader::tr("Page %1 is a WebP picture, which BlackBerry 10 cannot show.").arg(req.page + 1)
-                       : ComicReader::tr("Page %1 could not be shown.").arg(req.page + 1);
+    result.error =
+        req.name.endsWith(QLatin1String(".webp"), Qt::CaseInsensitive)
+            ? ComicReader::tr("Page %1 is a WebP picture, which BlackBerry 10 cannot show.").arg(req.page + 1)
+            : ComicReader::tr("Page %1 could not be shown.").arg(req.page + 1);
     return result;
   }
   if (!req.strip) {

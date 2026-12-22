@@ -102,10 +102,9 @@ int send(const Assistant::Request& req, const QByteArray& url, long long limit, 
   QDir().mkpath(workDir());
   const QByteArray file = QFile::encodeName(req.workFile);
   const QByteArray ca = QFile::encodeName(req.caFile);
-  const int status = vaachak_http_request(req.body.isEmpty() ? "GET" : "POST", url.constData(),
-                                          req.headers.constData(), req.body.constData(),
-                                          static_cast<size_t>(req.body.size()), file.constData(), ca.constData(),
-                                          limit, req.cancel);
+  const int status = vaachak_http_request(req.body.isEmpty() ? "GET" : "POST", url.constData(), req.headers.constData(),
+                                          req.body.constData(), static_cast<size_t>(req.body.size()), file.constData(),
+                                          ca.constData(), limit, req.cancel);
   QFile in(req.workFile);
   if (status > 0 && in.open(QIODevice::ReadOnly)) *answer = in.readAll();
   in.close();
@@ -375,9 +374,10 @@ void Assistant::who(const QString& text, const QString& title, const QString& au
 }
 
 void Assistant::recap(const QString& title, const QString& highlights, const QString& page) {
-  ask("recap", QString("I am returning to read '%1'.\nBased on my previous highlights: \"%2\"\nAnd current page: "
-                       "\"%3\"\nProvide a quick 3-sentence recap and 'Who's Who' for this scene. Avoid future spoilers.")
-                   .arg(title, highlights.left(24000), page.left(16000)));
+  ask("recap",
+      QString("I am returning to read '%1'.\nBased on my previous highlights: \"%2\"\nAnd current page: "
+              "\"%3\"\nProvide a quick 3-sentence recap and 'Who's Who' for this scene. Avoid future spoilers.")
+          .arg(title, highlights.left(24000), page.left(16000)));
 }
 
 void Assistant::visualize(const QString& text) {

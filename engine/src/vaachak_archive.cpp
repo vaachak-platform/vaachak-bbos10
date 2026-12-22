@@ -179,7 +179,8 @@ std::vector<std::string> coverCandidates(ZipFile& zip) {
     out.push_back(isPicture(path) ? path : pictureIn(zip, path));
   }
   for (const Item& item : items) {
-    if (item.picture && lower(item.id + item.path.substr(item.path.rfind('/') + 1)).find("cover") != std::string::npos) {
+    if (item.picture &&
+        lower(item.id + item.path.substr(item.path.rfind('/') + 1)).find("cover") != std::string::npos) {
       out.push_back(item.path);
     }
   }
