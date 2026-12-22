@@ -102,6 +102,15 @@ lift it and drag either blue handle. Tap elsewhere on the page to let go.
   one to go to it.
 - **Copy** puts the text on the clipboard.
 
+<table>
+<tr>
+  <td align="center"><img src="screenshots/reader-selection.png" width="180" alt="Selected text"><br><sub>Selected text</sub></td>
+  <td align="center"><img src="screenshots/reader-category.png" width="180" alt="Choosing a category"><br><sub>Choosing a category</sub></td>
+  <td align="center"><img src="screenshots/reader-note.png" width="180" alt="Writing a note"><br><sub>Writing a note</sub></td>
+  <td align="center"><img src="screenshots/reader-highlights.png" width="180" alt="Highlights and notes"><br><sub>Highlights and notes</sub></td>
+</tr>
+</table>
+
 Highlights are kept on the phone, inside the app. Deleting the app deletes
 them.
 
@@ -124,6 +133,13 @@ Then select some text, tap **Ask AI**, and choose:
 **Recap with AI** in the reader's menu tells the story so far from your
 highlights and the page you are on. An answer can be saved to your
 highlights.
+
+<table>
+<tr>
+  <td align="center"><img src="screenshots/reader-ask-ai.png" width="180" alt="An explanation"><br><sub>An explanation</sub></td>
+  <td align="center"><img src="screenshots/settings-ai.png" width="180" alt="Ask AI settings"><br><sub>Ask AI settings</sub></td>
+</tr>
+</table>
 
 The text you ask about, and for a recap your recent highlights in that book
 and the text of the page, goes to Google (or, for Visualize, to your
