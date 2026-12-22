@@ -86,7 +86,8 @@ The app opens on a tab menu: **Books**, **Catalogs**, **Comics**,
 ## Selecting text
 
 Touch and hold a word. Keep your finger down and move it to select more, or
-lift it and drag either blue handle. Tap elsewhere to let go.
+lift it and drag either blue handle. Tap elsewhere on the page, or
+**Close**, to let go.
 
 - **Highlight** marks the text with the tag you used last. **Note** lets you
   choose the tag (General, Research, Quotes, Characters or Recap) and write a

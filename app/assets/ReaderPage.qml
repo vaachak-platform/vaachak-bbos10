@@ -460,6 +460,7 @@ Page {
             onHighlight: readerPage.saveHighlight()
             onNote: noteSheet.add()
             onAsk: askSheet.about(reader.selectedText)
+            onClose: reader.clearSelection()
             onCopy: {
                 reader.copySelection();
                 reader.clearSelection();

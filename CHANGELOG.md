@@ -6,6 +6,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-22
+
+### Fixed
+
+- The dictionary card filled the whole screen, with no way to leave it. It is
+  now a small card beside the word, a long definition scrolls inside it, and
+  it has a Close button.
+
 ## [1.1.0] - 2026-12-22
 
 ### Added
@@ -194,7 +202,8 @@ The first stable release: Books, Catalogs and Audiobooks are complete.
 - First build: the vaachak-sticky reading engine cross-compiled for BB10 and
   EPUBs opening on the BlackBerry Leap.
 
-[Unreleased]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/vaachak-platform/vaachak-bbos10/compare/v1.0.0...v1.0.1

@@ -8,10 +8,14 @@ Container {
     property bool found: false
     property string message: ""
 
+    // Fixed, so the card never covers the page.
+    property int definitionHeight: Math.round(displayHeight * 0.2)
+
     signal highlight()
     signal note()
     signal ask()
     signal copy()
+    signal close()
 
     // Call when a selection is complete.
     function update() {
@@ -50,6 +54,7 @@ Container {
     onCreationCompleted: reader.definitionReady.connect(card.showDefinition)
 
     background: Color.create("#FA262626")
+    maxHeight: Math.max(displayHeight * 0.5, 520)
 
     Container {
         visible: reader.selectedWord != ""
@@ -90,22 +95,32 @@ Container {
                 textStyle.color: Color.White
                 bottomMargin: 8
             }
-            ScrollView {
-                id: scroller
+            // A scroll view takes all the height it is offered, so its size is
+            // set here; a long definition scrolls.
+            Container {
                 horizontalAlignment: HorizontalAlignment.Fill
-                maxHeight: displayHeight * 0.26
-                scrollViewProperties.scrollMode: ScrollMode.Vertical
-                Container {
-                    Label {
-                        id: definition
-                        multiline: true
-                        textFormat: TextFormat.Html
-                        textStyle.color: Color.create("#E0E0E0")
-                    }
-                    Label {
-                        id: source
-                        textStyle.base: SystemDefaults.TextStyles.SmallText
-                        textStyle.color: Color.create("#00A8DF")
+                preferredHeight: card.definitionHeight
+                minHeight: card.definitionHeight
+                maxHeight: card.definitionHeight
+                layout: DockLayout {
+                }
+                ScrollView {
+                    id: scroller
+                    horizontalAlignment: HorizontalAlignment.Fill
+                    verticalAlignment: VerticalAlignment.Fill
+                    scrollViewProperties.scrollMode: ScrollMode.Vertical
+                    Container {
+                        Label {
+                            id: definition
+                            multiline: true
+                            textFormat: TextFormat.Html
+                            textStyle.color: Color.create("#E0E0E0")
+                        }
+                        Label {
+                            id: source
+                            textStyle.base: SystemDefaults.TextStyles.SmallText
+                            textStyle.color: Color.create("#00A8DF")
+                        }
                     }
                 }
             }
@@ -140,6 +155,11 @@ Container {
             title: qsTr("Copy")
             imageSource: "asset:///images/ic_copy.png"
             onTriggered: card.copy()
+        }
+        IconAction {
+            title: qsTr("Close")
+            imageSource: "asset:///images/ic_cancel.png"
+            onTriggered: card.close()
         }
     }
 }

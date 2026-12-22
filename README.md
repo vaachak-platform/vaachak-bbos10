@@ -23,7 +23,7 @@ are supported by the layout.
   <img src="docs/screenshots/audio-player.png" width="170" alt="Audiobook player">
 </p>
 
-## What it does (1.1.0)
+## What it does (1.1.1)
 
 **Books**
 
