@@ -219,6 +219,7 @@ add_library(vaachak_engine ${_engine_kind}
   src/vaachak_dictionary.cpp
   src/vaachak_txt.cpp
   src/vaachak_audio.cpp
+  src/vaachak_archive.cpp
   ${STICKY}/src/util/Dictionary.cpp
   ${STICKY}/src/util/DictZip.cpp)
 

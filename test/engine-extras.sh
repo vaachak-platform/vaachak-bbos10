@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Checks the engine's search, touch hit-testing, footnote, plain-text,
-# dictionary and audiobook APIs through vaachak-render. Run from the repository root after
-# building build-san (see .github/workflows/ci.yml):
+# dictionary, cover, comic, word position, web request and audiobook APIs through
+# vaachak-render. Run from the repository root after building build-san (see .github/workflows/ci.yml):
 #   test/engine-extras.sh build-san/tools/vaachak-render/vaachak-render sd
 set -euo pipefail
 render="$1"
 sd="$(cd "$2" && pwd)"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+server=""
+trap '[ -z "$server" ] || kill "$server"; rm -rf "$work"' EXIT
 
 expect() {  # expect <pattern> <file>
   if ! grep -q -- "$1" "$2"; then
@@ -56,6 +57,53 @@ gzip -c "$sd/dict/test/test.dict" >"$sd/dict/testz/test.dict.dz"
 "$render" --dict "$sd" /dict/testz/test Running >"$work/d4.log"
 expect "headword run" "$work/d4.log"
 cmp "$sd/dict/test/test.dict" "$sd/dict/testz/test.dict"
+
+# Covers and comics: files straight out of the archives, onto the storage.
+mkdir -p "$sd/out"
+"$render" --cover "$sd" /books/covered.epub /out/front.png >"$work/c1.log"
+cmp "$work/cover.png" "$sd/out/front.png"
+if "$render" --cover "$sd" /books/notes.epub /out/none.png >"$work/c2.log"; then
+  echo "notes.epub has no cover" >&2
+  exit 1
+fi
+"$render" --zip "$sd" /books/comic.cbz >"$work/z1.log"
+expect "entry Pages/page 10.png" "$work/z1.log"
+"$render" --zip "$sd" /books/comic.cbz "Pages/page 2.png" /out/page2.png >"$work/z2.log"
+head -c 8 "$sd/out/page2.png" | cmp - <(printf '\211PNG\r\n\032\n')
+
+# Selecting text: every word is found again from its offset, and that offset
+# stays the same when the font size moves the word to another page.
+VAACHAK_WORDS=1 VAACHAK_IMAGES=1 "$render" "$sd" /books/covered.epub 0 0 "$work/w.pgm" >"$work/w1.log"
+expect "word 9+1 at .*: 0$" "$work/w1.log"
+expect "images: 1$" "$work/w1.log"
+VAACHAK_LAYOUT="20" VAACHAK_WORDS=1 "$render" "$sd" /books/covered.epub 0 0 "$work/w.pgm" >"$work/w2.log"
+expect "word 9+1 at .*: 0$" "$work/w2.log"
+
+# Ask AI's web requests: headers and body arrive, errors keep their body, a
+# redirect is not followed, and neither http nor an unknown server is trusted.
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost" \
+  -keyout "$work/key.pem" -out "$work/ca.pem" 2>/dev/null
+python3 "$(dirname "$0")/request_server.py" "$work" &
+server=$!
+for _ in $(seq 50); do [ -s "$work/port" ] && break; sleep 0.1; done
+url="https://localhost:$(cat "$work/port")"
+"$render" --request "$url/echo" "$work/ca.pem" '{"q":"é"}' "$work/r1" >"$work/r1.log"
+expect "request: 200" "$work/r1.log"
+expect 'POST key-1 {"q":"é"}' "$work/r1"
+"$render" --request "$url/refused" "$work/ca.pem" x "$work/r2" >"$work/r2.log"
+expect "request: 403" "$work/r2.log"
+expect "no such key" "$work/r2"
+"$render" --request "$url/moved" "$work/ca.pem" x "$work/r3" >"$work/r3.log"
+expect "request: 302" "$work/r3.log"
+"$render" --request "$url/large" "$work/ca.pem" x "$work/r4" >"$work/r4.log"
+expect "request: -" "$work/r4.log"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=other" -keyout /dev/null -out "$work/other.pem" 2>/dev/null
+"$render" --request "$url/echo" "$work/other.pem" x "$work/r5" >"$work/r5.log"
+expect "request: -" "$work/r5.log"
+"$render" --request "http://localhost:1/echo" "$work/ca.pem" x "$work/r6" >"$work/r6.log"
+expect "request: -" "$work/r6.log"
+if grep -q "key-1" "$work"/r?.log; then echo "a key was logged" >&2; exit 1; fi
+
 # Audiobooks: length, tags, chapters and covers straight from the containers.
 mkdir -p "$work/audio"
 python3 "$(dirname "$0")/make_audio_fixtures.py" "$work/audio"

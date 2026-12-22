@@ -125,6 +125,9 @@ struct vaachak_book {
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Section> section;
   int sectionSpine = -1;
+  // Characters before each page of the current section, then its total; empty
+  // until something asks (see pageOffsets).
+  std::vector<int> pageOffsets;
   std::string tocTitle;   // backs the pointer vaachak_book_toc_title returns
   std::string spineHref;  // backs the pointer vaachak_book_spine_href returns
 };
@@ -292,6 +295,7 @@ static int ensureSection(vaachak_book* book, int spine) {
   book->section.reset(new (std::nothrow) Section(book->epub, spine, *g_engine->renderer));
   if (!book->section) return VAACHAK_ERR_NOMEM;
   book->sectionSpine = spine;
+  book->pageOffsets.clear();
   const ReaderRenderSpec spec = makeSpec(g_engine->layout);
   if (book->section->loadSectionFile(spec)) return VAACHAK_OK;
   if (!book->section->createSectionFile(spec)) {
@@ -314,6 +318,11 @@ static bool extractImage(void* context, const char* source, const char* destinat
 
 int vaachak_book_render_page(vaachak_book* book, int spine_index, int page_index, uint8_t* gray_out,
                              size_t gray_out_size) {
+  return vaachak_book_render_page_ex(book, spine_index, page_index, 0, gray_out, gray_out_size);
+}
+
+int vaachak_book_render_page_ex(vaachak_book* book, int spine_index, int page_index, unsigned flags, uint8_t* gray_out,
+                                size_t gray_out_size) {
   const int rc = ensureSection(book, spine_index);
   if (rc != VAACHAK_OK) return rc;
   const vaachak_layout& L = g_engine->layout;
@@ -323,40 +332,101 @@ int vaachak_book_render_page(vaachak_book* book, int spine_index, int page_index
 
   std::unique_ptr<Page> page = book->section->loadPage(page_index);
   if (!page) return VAACHAK_ERR_LAYOUT;
-  // Images: layout only read their headers. As in sticky's reader, extract
-  // each one from the EPUB into the book's cache on first draw; the decoder
-  // then writes a dithered pixel cache next to it for later visits. Without
-  // an extractor every image draws as a placeholder box.
-  ImageBlock::setExtractor(book->epub.get(), extractImage, nullptr);
   GfxRenderer& r = *g_engine->renderer;
-  r.clearScreen();
-  // imageGrayscale=false: dither images into the 1-bit pass; this display has
-  // no e-ink grayscale planes.
-  page->render(r, makeSpec(L).fontId, L.margin * kSupersample, L.margin * kSupersample, true, false);
-  ImageBlock::setExtractor(nullptr, nullptr, nullptr);
+  const int fontId = makeSpec(L).fontId;
+  const int origin = L.margin * kSupersample;
+  const size_t planeSize = display.getBufferSize();
 
-  // Average each kSupersample x kSupersample block of the 1-bit framebuffer
-  // (MSB first, 1 = white) into one 8-bit gray pixel.
+  // The glyphs carry four levels of coverage, but one pass through sticky's
+  // 1-bit framebuffer keeps only "some ink". Two more passes draw the same
+  // text as the e-ink gray planes, which mark the partly covered pixels, so
+  // each screen pixel averages 9 samples of 4 levels: 28 shades, not 10.
+  std::vector<uint8_t> msb;
+  std::vector<uint8_t> lsb;
+  const auto drawPlane = [&](GfxRenderer::RenderMode mode, std::vector<uint8_t>& plane) {
+    r.setRenderMode(mode);
+    r.clearScreen(0x00);
+    page->renderText(r, fontId, origin, origin);
+    plane.assign(display.getFrameBuffer(), display.getFrameBuffer() + planeSize);
+  };
+  drawPlane(GfxRenderer::GRAYSCALE_MSB, msb);
+  drawPlane(GfxRenderer::GRAYSCALE_LSB, lsb);
+  r.setRenderMode(GfxRenderer::BW);
+  r.clearScreen();
+  page->renderText(r, fontId, origin, origin);
+  std::vector<uint8_t> text(display.getFrameBuffer(), display.getFrameBuffer() + planeSize);
+
+  if (!(flags & VAACHAK_RENDER_NO_IMAGES)) {
+    // Images: layout only read their headers. As in sticky's reader, extract
+    // each one from the EPUB into the book's cache on first draw; the decoder
+    // then writes a dithered pixel cache next to it for later visits. Without
+    // an extractor every image draws as a placeholder box.
+    ImageBlock::setExtractor(book->epub.get(), extractImage, nullptr);
+    // imageGrayscale=false: dither images into the 1-bit pass.
+    page->renderImages(r, fontId, origin, origin, true, false);
+    ImageBlock::setExtractor(nullptr, nullptr, nullptr);
+  }
+
+  // Average each kSupersample x kSupersample block (MSB first, 1 = white)
+  // into one 8-bit gray pixel. ink is 0-3 per sample.
   const uint8_t* fb = display.getFrameBuffer();
   const int stride = display.getDisplayWidthBytes();
-  constexpr int kCells = kSupersample * kSupersample;
+  constexpr int kFull = kSupersample * kSupersample * 3;
   for (int y = 0; y < L.page_height; ++y) {
     uint8_t* out = gray_out + static_cast<size_t>(y) * L.page_width;
-    const uint8_t* rows[kSupersample];
-    for (int k = 0; k < kSupersample; ++k) rows[k] = fb + static_cast<size_t>(y * kSupersample + k) * stride;
     for (int x = 0; x < L.page_width; ++x) {
-      int white = 0;
-      const int sx = x * kSupersample;
+      int ink = 0;
       for (int k = 0; k < kSupersample; ++k) {
+        const size_t row = static_cast<size_t>(y * kSupersample + k) * stride;
         for (int j = 0; j < kSupersample; ++j) {
-          const int px = sx + j;
-          white += (rows[k][px >> 3] >> (7 - (px & 7))) & 1;
+          const int px = x * kSupersample + j;
+          const size_t at = row + (px >> 3);
+          const uint8_t bit = static_cast<uint8_t>(0x80 >> (px & 7));
+          if (fb[at] & bit) continue;
+          // Partly covered only where the text itself drew this sample.
+          if (!(text[at] & bit) && (msb[at] & bit)) {
+            ink += (lsb[at] & bit) ? 2 : 1;
+          } else {
+            ink += 3;
+          }
         }
       }
-      out[x] = static_cast<uint8_t>((white * 255 + kCells / 2) / kCells);
+      out[x] = static_cast<uint8_t>(((kFull - ink) * 255 + kFull / 2) / kFull);
     }
   }
   return VAACHAK_OK;
+}
+
+int vaachak_book_page_images(vaachak_book* book, int spine_index, int page_index, vaachak_page_image* images,
+                             int max_images) {
+  const int rc = ensureSection(book, spine_index);
+  if (rc != VAACHAK_OK) return rc;
+  if (!images || max_images <= 0) return VAACHAK_ERR_ARG;
+  if (page_index < 0 || page_index >= book->section->pageCount) return VAACHAK_ERR_RANGE;
+  std::unique_ptr<Page> page = book->section->loadPage(page_index);
+  if (!page) return VAACHAK_ERR_LAYOUT;
+  int count = 0;
+  ImageBlock::setExtractor(book->epub.get(), extractImage, nullptr);
+  for (const auto& element : page->elements) {
+    if (element->getTag() != TAG_PageImage || count >= max_images) continue;
+    const ImageBlock& block = static_cast<const PageImage&>(*element).getImageBlock();
+    vaachak_page_image& out = images[count];
+    memset(&out, 0, sizeof(out));
+    const int margin = g_engine->layout.margin;
+    out.x = margin + element->xPos / kSupersample;
+    out.y = margin + element->yPos / kSupersample;
+    out.width = (block.getWidth() + kSupersample - 1) / kSupersample;
+    out.height = (block.getHeight() + kSupersample - 1) / kSupersample;
+    // Writes the original picture into the book's cache if it is not there.
+    block.prepareCache(false);
+    const std::string& path = block.getImagePath();
+    if (path.size() < sizeof(out.path) && Storage.exists(path.c_str())) {
+      memcpy(out.path, path.c_str(), path.size() + 1);
+    }
+    ++count;
+  }
+  ImageBlock::setExtractor(nullptr, nullptr, nullptr);
+  return count;
 }
 
 }  // extern "C"
@@ -462,6 +532,9 @@ namespace {
 struct PageWord {
   const char* text;
   uint16_t length;
+  // The whole word: a drop cap is drawn apart from the rest of its word.
+  const char* fullText;
+  uint16_t fullLength;
   int x, y, width, height;
   uint8_t linkId;
   bool spaceBefore;
@@ -484,6 +557,8 @@ bool collectLine(const PageTextLine& line, void* context) {
     PageWord w;
     w.text = block.visibleWordText(i);
     w.length = block.visibleWordTextLen(i);
+    w.fullText = block.wordText(i);
+    w.fullLength = block.wordTextLen(i);
     w.x = line.xPos + g.xOffset;
     w.y = line.yPos;
     w.width = g.width;
@@ -495,6 +570,46 @@ bool collectLine(const PageTextLine& line, void* context) {
     c.words->push_back(w);
   }
   return true;
+}
+
+// Characters of a word that survive a new layout: code points that are not
+// spaces, without a hyphen the line breaker added. Highlights are anchored by
+// counting these from the start of the chapter.
+int stableLength(const char* text, size_t length, bool insertedHyphen) {
+  if (insertedHyphen && length > 0 && text[length - 1] == '-') --length;
+  int count = 0;
+  for (size_t i = 0; i < length; ++i) {
+    const unsigned char c = static_cast<unsigned char>(text[i]);
+    if ((c & 0xC0) != 0x80 && c > ' ') ++count;
+  }
+  return count;
+}
+
+bool countLine(const PageTextLine& line, void* context) {
+  const TextBlock& block = *line.block;
+  for (uint16_t i = 0; i < block.wordCount(); ++i) {
+    if (block.wordHidden(i)) continue;
+    *static_cast<int*>(context) +=
+        stableLength(block.wordText(i), block.wordTextLen(i), block.wordEndsWithInsertedHyphen(i));
+  }
+  return true;
+}
+
+// Characters before each page of the current section, and the total at the end.
+const std::vector<int>& pageOffsets(vaachak_book* book) {
+  std::vector<int>& offsets = book->pageOffsets;
+  if (offsets.empty()) {
+    const int pages = book->section->pageCount;
+    offsets.reserve(static_cast<size_t>(pages) + 1);
+    int total = 0;
+    for (int p = 0; p < pages; ++p) {
+      offsets.push_back(total);
+      std::unique_ptr<Page> page = book->section->loadPage(p);
+      if (page) page->forEachTextLine(countLine, &total);
+    }
+    offsets.push_back(total);
+  }
+  return offsets;
 }
 
 std::unique_ptr<Page> loadPage(vaachak_book* book, int spine, int page) {
@@ -781,6 +896,53 @@ int vaachak_book_search_spine(vaachak_book* book, int spine_index, const char* q
     }
   }
   return found;
+}
+
+int vaachak_book_page_words(vaachak_book* book, int spine_index, int page_index, vaachak_word* words, int max_words,
+                            char* text, size_t text_size) {
+  if (!g_engine || !book || !words || max_words <= 0 || !text || text_size == 0) return VAACHAK_ERR_ARG;
+  std::unique_ptr<Page> page = loadPage(book, spine_index, page_index);
+  if (!page) return VAACHAK_ERR_RANGE;
+  std::vector<PageWord> found;
+  pageWords(*page, found);
+  int offset = pageOffsets(book)[page_index];
+  size_t used = 0;
+  int count = 0;
+  const int margin = g_engine->layout.margin;
+  for (const PageWord& w : found) {
+    size_t length = w.fullLength;
+    if (w.insertedHyphen && length > 0 && w.fullText[length - 1] == '-') --length;
+    if (count >= max_words || used + length + 1 > text_size) break;
+    vaachak_word& out = words[count++];
+    out.x = margin + w.x / kSupersample;
+    out.y = margin + w.y / kSupersample;
+    out.width = (w.width + kSupersample - 1) / kSupersample;
+    out.height = (w.height + kSupersample - 1) / kSupersample;
+    out.text_start = static_cast<int>(used);
+    out.text_length = static_cast<int>(length);
+    out.offset = offset;
+    out.length = stableLength(w.fullText, w.fullLength, w.insertedHyphen);
+    out.space_before = w.spaceBefore ? 1 : 0;
+    out.joins_next = w.insertedHyphen ? 1 : 0;
+    out.link = w.linkId != 0 ? 1 : 0;
+    offset += out.length;
+    memcpy(text + used, w.fullText, length);
+    used += length;
+  }
+  text[used] = '\0';
+  return count;
+}
+
+int vaachak_book_page_for_offset(vaachak_book* book, int spine_index, int offset) {
+  if (!g_engine || !book || offset < 0) return VAACHAK_ERR_ARG;
+  const int rc = ensureSection(book, spine_index);
+  if (rc != VAACHAK_OK) return rc;
+  const std::vector<int>& offsets = pageOffsets(book);
+  const int pages = static_cast<int>(offsets.size()) - 1;
+  if (pages <= 0) return VAACHAK_ERR_RANGE;
+  // The last page starting at or before offset that holds any of its text.
+  int page = static_cast<int>(std::upper_bound(offsets.begin(), offsets.end() - 1, offset) - offsets.begin()) - 1;
+  return std::clamp(page, 0, pages - 1);
 }
 
 int vaachak_book_hit(vaachak_book* book, int spine_index, int page_index, int x, int y, vaachak_hit* out) {
