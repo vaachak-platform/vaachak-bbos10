@@ -79,7 +79,7 @@ The app opens on a tab menu: **Books**, **Catalogs**, **Comics**,
   <td align="center"><img src="screenshots/reader-bookmarks.png" width="180" alt="Bookmarks"><br><sub>Bookmarks</sub></td>
   <td align="center"><img src="screenshots/reader-search.png" width="180" alt="Search in the book"><br><sub>Search in the book</sub></td>
   <td align="center"><img src="screenshots/reader-text.png" width="180" alt="Text panel"><br><sub>Text panel</sub></td>
-  <td align="center"><img src="screenshots/reader-dictionary.png" width="180" alt="Dictionary lookup"><br><sub>Dictionary lookup</sub></td>
+  <td align="center"><img src="screenshots/reader-dictionary.png" width="180" alt="Define"><br><sub>Define</sub></td>
 </tr>
 </table>
 
@@ -107,7 +107,8 @@ lift it and drag either blue handle. Tap elsewhere on the page to let go.
   <td align="center"><img src="screenshots/reader-selection.png" width="180" alt="Selected text"><br><sub>Selected text</sub></td>
   <td align="center"><img src="screenshots/reader-category.png" width="180" alt="Choosing a category"><br><sub>Choosing a category</sub></td>
   <td align="center"><img src="screenshots/reader-note.png" width="180" alt="Writing a note"><br><sub>Writing a note</sub></td>
-  <td align="center"><img src="screenshots/reader-highlights.png" width="180" alt="Highlights and notes"><br><sub>Highlights and notes</sub></td>
+  <td align="center"><img src="screenshots/reader-highlights.png" width="180" alt="In this book"><br><sub>In this book</sub></td>
+  <td align="center"><img src="screenshots/highlights.png" width="180" alt="From every book"><br><sub>From every book</sub></td>
 </tr>
 </table>
 
