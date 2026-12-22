@@ -20,6 +20,11 @@ Page {
             }
 
             Header {
+                title: qsTr("Ask AI")
+            }
+            AiSettings {}
+
+            Header {
                 title: qsTr("Library")
             }
             Container {

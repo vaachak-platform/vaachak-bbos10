@@ -5,13 +5,17 @@
 //
 //   vaachak-render --txt <in.txt> <out.epub> <title>     convert a text file
 //   vaachak-render --dict <storage_root> <dict_base> <word>  look up a word
+//   vaachak-render --zip <storage_root> <archive> [<name> <out>]  list, extract
+//   vaachak-render --cover <storage_root> <book.epub> <out>  cover picture
 //
 // With a book, VAACHAK_SEARCH=<text> searches every chapter, VAACHAK_HITS=1
 // prints the word at a grid of touch points on the page, and
-// VAACHAK_PAGE_TEXT=1 prints the page's text.
+// VAACHAK_PAGE_TEXT=1 prints the page's text. VAACHAK_WORDS=1 prints each
+// word's place and chapter offset, and VAACHAK_IMAGES=1 the page's pictures.
 //
 // Exit codes: 0 rendered (or the chapter is empty), 1 error, 2 usage,
 // 3 spine index past the end of the book (lets scripts walk every chapter).
+#include <unistd.h>
 #include <vaachak_engine.h>
 
 #include <cstdio>
@@ -52,6 +56,43 @@ int main(int argc, char** argv) {
                 n > 0 ? definition.data() : "");
     vaachak_engine_shutdown();
     return n > 0 ? 0 : 1;
+  }
+  const std::string mode = argc > 1 ? argv[1] : "";
+  if ((mode == "--zip" && (argc == 4 || argc == 6)) || (mode == "--cover" && argc == 5)) {
+    vaachak_layout anyLayout{720, 1280, 48, 1, 1};
+    if (vaachak_engine_init(argv[2], nullptr, &anyLayout) != VAACHAK_OK) return 1;
+    int rc;
+    if (mode == "--cover") {
+      rc = vaachak_epub_cover(argv[3], argv[4]);
+      std::printf("cover: %d\n", rc);
+    } else if (argc == 6) {
+      rc = vaachak_zip_extract(argv[3], argv[4], argv[5]);
+      std::printf("extract: %d\n", rc);
+    } else {
+      rc = vaachak_zip_list(argv[3], [](void*, const char* name) { std::printf("entry %s\n", name); }, nullptr);
+    }
+    vaachak_engine_shutdown();
+    return rc == VAACHAK_OK ? 0 : 1;
+  }
+  // --request url ca-file body: POSTs body with a test key and prints the
+  // answer, 100000 bytes at most.
+  if (mode == "--request" && argc == 5) {
+    const std::string body = argv[4];
+    char folder[] = "/tmp/vaachak-request-XXXXXX";
+    if (!mkdtemp(folder)) return 1;
+    const std::string answer = std::string(folder) + "/answer";
+    volatile int cancel = 0;
+    const int rc = vaachak_http_request("POST", argv[2], "x-key: key-1\r\n", body.data(), body.size(), answer.c_str(),
+                                        argv[3], 100000, &cancel);
+    std::printf("request: %d\n", rc);
+    if (FILE* in = std::fopen(answer.c_str(), "rb")) {
+      char buffer[4096];
+      for (size_t n; (n = std::fread(buffer, 1, sizeof(buffer), in)) > 0;) std::fwrite(buffer, 1, n, stdout);
+      std::fclose(in);
+    }
+    std::remove(answer.c_str());
+    rmdir(folder);
+    return 0;
   }
   if (argc != 6) {
     std::fprintf(stderr, "usage: %s <storage_root> </book.epub> <spine> <page> <out.pgm>\n", argv[0]);
@@ -156,6 +197,36 @@ int main(int argc, char** argv) {
     std::vector<char> text(8192);
     vaachak_book_page_text(book, spine, page, text.data(), text.size());
     std::printf("page text: %s\n", text.data());
+  }
+  if (std::getenv("VAACHAK_WORDS")) {
+    std::vector<vaachak_word> words(2000);
+    std::vector<char> text(32768);
+    const int n = vaachak_book_page_words(book, spine, page, words.data(), static_cast<int>(words.size()), text.data(),
+                                          text.size());
+    std::printf("words: %d\n", n);
+    for (int i = 0; i < n; ++i) {
+      const vaachak_word& w = words[i];
+      std::printf("word %d+%d at %d,%d %dx%d%s: %.*s\n", w.offset, w.length, w.x, w.y, w.width, w.height,
+                  w.joins_next ? " joins" : "", w.text_length, text.data() + w.text_start);
+    }
+    // Every word must be found again on this page from its offset alone.
+    for (int i = 0; i < n; ++i) {
+      if (words[i].length == 0) continue;
+      const int back = vaachak_book_page_for_offset(book, spine, words[i].offset);
+      if (back != page) {
+        std::fprintf(stderr, "offset %d is on page %d, not %d\n", words[i].offset, back, page);
+        return 1;
+      }
+    }
+  }
+  if (std::getenv("VAACHAK_IMAGES")) {
+    std::vector<vaachak_page_image> images(16);
+    const int n = vaachak_book_page_images(book, spine, page, images.data(), static_cast<int>(images.size()));
+    std::printf("images: %d\n", n);
+    for (int i = 0; i < n; ++i) {
+      std::printf("image at %d,%d %dx%d: %s\n", images[i].x, images[i].y, images[i].width, images[i].height,
+                  images[i].path);
+    }
   }
   if (std::getenv("VAACHAK_HITS")) {
     // VAACHAK_HITS=x,y;x,y... tests those points; any other value, a grid.

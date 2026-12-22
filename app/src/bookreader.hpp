@@ -3,10 +3,16 @@
 
 #include <QFutureWatcher>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 #include <QVariant>
 
+#include "pagecanvas.hpp"
+#include "selectionlayer.hpp"
+
+class HighlightStore;
 struct vaachak_book;
 
 // QML-facing reader. Talks to the engine only through vaachak_engine.h.
@@ -19,7 +25,9 @@ class BookReader : public QObject {
   Q_PROPERTY(QString title READ title NOTIFY bookChanged)
   Q_PROPERTY(QString author READ author NOTIFY bookChanged)
   Q_PROPERTY(QString status READ status NOTIFY statusChanged)
+  // busy: a page is on its way. loading: and it is slow enough to say so.
   Q_PROPERTY(bool busy READ busy NOTIFY statusChanged)
+  Q_PROPERTY(bool loading READ loading NOTIFY statusChanged)
   Q_PROPERTY(QString chapterTitle READ chapterTitle NOTIFY pageChanged)
   Q_PROPERTY(QString pageLabel READ pageLabel NOTIFY pageChanged)
   Q_PROPERTY(double progress READ progress NOTIFY pageChanged)
@@ -57,9 +65,22 @@ class BookReader : public QObject {
   Q_PROPERTY(bool searching READ searching NOTIFY searchStateChanged)
   // StarDict dictionaries found in documents/Dictionaries (or on the card).
   Q_PROPERTY(bool hasDictionary READ hasDictionary NOTIFY dictionariesChanged)
+  Q_PROPERTY(bool lookingUp READ lookingUp NOTIFY lookingUpChanged)
+  // The selected text: touch and hold a word, then drag. selectedWord is set
+  // when it is a single word, without its punctuation. selectionLow is true
+  // when it is in the lower half of the screen, so a panel can keep clear.
+  Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
+  Q_PROPERTY(QString selectedText READ selectedText NOTIFY selectionChanged)
+  Q_PROPERTY(QString selectedWord READ selectedWord NOTIFY selectionChanged)
+  Q_PROPERTY(bool selectionLow READ selectionLow NOTIFY selectionChanged)
+  // Web mode: the script behind selection and highlights there, the
+  // highlights of the chapter as JSON, and a character to open the chapter at.
+  Q_PROPERTY(QString webScript READ webScript CONSTANT)
+  Q_PROPERTY(QString webMarks READ webMarks NOTIFY highlightsChanged)
+  Q_PROPERTY(int webOffset READ webOffset NOTIFY webChapterChanged)
 
  public:
-  explicit BookReader(QObject* parent = 0);
+  explicit BookReader(HighlightStore* highlights, QObject* parent = 0);
   virtual ~BookReader();
 
   QVariant image() const { return m_image; }
@@ -69,6 +90,7 @@ class BookReader : public QObject {
   QString author() const { return m_author; }
   QString status() const { return m_status; }
   bool busy() const { return m_busy; }
+  bool loading() const { return m_loading; }
   QString chapterTitle() const;
   QString pageLabel() const;
   double progress() const { return m_progress; }
@@ -90,6 +112,14 @@ class BookReader : public QObject {
   QString inkColor() const;
   bool searching() const { return m_searching; }
   bool hasDictionary() const;
+  bool lookingUp() const { return m_lookingUp; }
+  bool hasSelection() const { return !m_selectedText.isEmpty(); }
+  QString selectedText() const { return m_selectedText; }
+  QString selectedWord() const { return m_selectedWord; }
+  bool selectionLow() const;
+  QString webScript() const;
+  QString webMarks() const;
+  int webOffset() const { return m_webOffset; }
 
   // Starts the engine at the screen size; call once at startup.
   void start(int width, int height);
@@ -129,6 +159,32 @@ class BookReader : public QObject {
   Q_INVOKABLE void lookUp(const QString& word);
   Q_INVOKABLE void rescanDictionaries();
 
+  // Selecting text, in page pixels. The page's selection is drawn into
+  // layer, an empty Container with an AbsoluteLayout.
+  Q_INVOKABLE void setSelectionLayer(QObject* layer);
+  Q_INVOKABLE bool selectWordAt(int x, int y);
+  // Which handle a touch lands on: -1 the first, 1 the last, 0 neither.
+  Q_INVOKABLE int handleAt(int x, int y) const;
+  // Moves one end (-1 or 1) of the selection to the word nearest a point;
+  // returns the end being moved, which flips when the two cross.
+  Q_INVOKABLE int dragSelection(int end, int x, int y);
+  Q_INVOKABLE void clearSelection();
+  // Web mode: what the page's script selected, {text, start, end, rects}.
+  Q_INVOKABLE void setWebSelection(const QVariantMap& selection);
+  Q_INVOKABLE void copySelection();
+
+  // Highlights the selected text and returns the highlight's id, or "".
+  Q_INVOKABLE QString highlightSelection(const QString& tag, const QString& note);
+  // Saves a recap with this place in the book.
+  Q_INVOKABLE void saveRecap(const QString& text);
+  // The highlight under a point, or "".
+  Q_INVOKABLE QString highlightAt(int x, int y) const;
+  // Goes to a highlight of the open book, or opens its book there. False when
+  // the book's file is gone.
+  Q_INVOKABLE bool goToHighlight(const QString& id);
+  // The text of the page on screen (page engine only).
+  Q_INVOKABLE QString pageText() const;
+
   // Worker-thread job result, public for QtConcurrent.
   struct SearchRequest {
     vaachak_book* book;
@@ -141,12 +197,8 @@ class BookReader : public QObject {
   struct Job {
     vaachak_book* opened;  // set when the job opened the book
     int openError;
-    int spine;
-    int page;
-    int pageCount;
     int rc;
-    float progress;
-    QByteArray gray;
+    PageData data;
     bool web;        // the book is shown in web mode
     QString webDir;  // where its files were extracted
   };
@@ -170,7 +222,10 @@ class BookReader : public QObject {
   // A batch of {spine, page, chapter, snippet, before, match, after}.
   void searchResults(const QVariantList& results);
   void dictionariesChanged();
-  // {word, found, headword, definition, dictionary}
+  void lookingUpChanged();
+  void selectionChanged();
+  void highlightsChanged();
+  // {word, found, headword, definition (HTML), dictionary, noDictionary}
   void definitionReady(const QVariantMap& result);
 
  private slots:
@@ -179,15 +234,28 @@ class BookReader : public QObject {
   void onSearchHits(int generation, const QVariantList& hits, bool done);
   void onDefinitionFinished();
   void onPreviewFinished();
+  void onAheadFinished();
+  void onSlowTimer();
+  void onHighlightsChanged();
 
  private:
-  void requestPage(int spine, int page, float fraction);
+  void requestPage(int spine, int page, float fraction, int offset = -1);
+  void openAt(const QString& path, int spine, int page, float fraction, int offset);
+  void showPage(const PageData& data);
+  bool neighbour(int direction, int* spine, int* page) const;
+  int cachedPage(int spine, int page) const;
+  void prepareNeighbours();
+  void compose();
+  void selectWords(int first, int last);
+  void showSelection(const QList<QRect>& lines);
+  QVariantMap highlightHere() const;
   void setStatus(const QString& status, bool busy);
   void saveProgress();
   bool initEngine();
   bool applyFont();
   void relayout();
   void refreshPreview();
+  QVariant previewPicture() const;
   void scanFonts();
   void setWebChapter(int spine, double start);
   void loadBookInfo();
@@ -200,6 +268,8 @@ class BookReader : public QObject {
   QString m_author;
   QString m_status;
   bool m_busy;
+  bool m_loading;
+  QTimer m_slowTimer;
   int m_spine;
   int m_page;
   int m_pageCount;
@@ -234,8 +304,26 @@ class BookReader : public QObject {
   // (empty when a style is missing).
   QList<QStringList> m_fonts;
   QVariant m_image;
-  QByteArray m_lastGray;  // last rendered page, to recolour on a theme change
+  PageData m_current;       // the page on screen
+  QList<PageData> m_pages;  // it and its neighbours, drawn ahead of time
+  QSet<int> m_emptySpines;  // chapters without a page of their own
+  QFutureWatcher<Job>* m_aheadWatcher;
+  bool m_aheadFailed;
+  bool m_waitingForAhead;  // the page asked for is the one being drawn ahead
+  int m_aheadSpine;
+  int m_aheadPage;
+  HighlightStore* m_highlights;
+  SelectionLayer m_layer;
+  int m_firstSelected;  // word indexes on the current page
+  int m_lastSelected;
+  QList<QRect> m_selectionLines;
+  QString m_selectedText;
+  QString m_selectedWord;
+  int m_selectionStart;  // characters into the chapter
+  int m_selectionEnd;
+  int m_webOffset;
   QVariantList m_toc;
+  QList<int> m_spineToc;  // the contents entry each chapter belongs to
   QStringList m_metadataQueue;
   QFutureWatcher<Job>* m_watcher;
   QFutureWatcher<QVariantList>* m_metadataWatcher;
@@ -245,6 +333,7 @@ class BookReader : public QObject {
   bool m_searching;
   QStringList m_dictionaries;  // StarDict base paths (no extension)
   bool m_dictionariesScanned;
+  bool m_lookingUp;
   QFutureWatcher<QVariantMap>* m_dictionaryWatcher;
   QFutureWatcher<QByteArray>* m_previewWatcher;
   bool m_previewWanted;

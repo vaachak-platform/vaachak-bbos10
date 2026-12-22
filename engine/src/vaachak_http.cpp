@@ -341,6 +341,8 @@ struct Progress {
   volatile int* cancel;
   long long* received;
   long long* total;
+  long long limit = -1;  // most bytes to accept, -1 for any
+  long long seen = 0;
 };
 
 int copyBody(Connection& conn, FILE* out, long long length, Progress& p) {
@@ -353,6 +355,8 @@ int copyBody(Connection& conn, FILE* out, long long length, Progress& p) {
     const int n = conn.read(buf, want);
     if (n < 0) return VAACHAK_HTTP_ERR_IO;
     if (n == 0) return length < 0 ? 0 : VAACHAK_HTTP_ERR_PROTOCOL;
+    p.seen += n;
+    if (p.limit >= 0 && p.seen > p.limit) return VAACHAK_HTTP_ERR_WRITE;
     if (fwrite(buf, 1, static_cast<size_t>(n), out) != static_cast<size_t>(n)) return VAACHAK_HTTP_ERR_WRITE;
     got += n;
     if (p.received) *p.received += n;
@@ -377,6 +381,62 @@ int copyChunked(Connection& conn, FILE* out, Progress& p) {
   return 0;
 }
 
+struct Response {
+  int status = 0;
+  std::string location;
+  long long length = -1;
+  bool chunked = false;
+};
+
+// Reads the status line and headers. Returns 0 or a VAACHAK_HTTP_ERR_* code.
+int readHead(Connection& conn, const std::string& host, Response& out) {
+  std::string line;
+  if (!conn.readLine(line, kMaxHeaderBytes) || line.compare(0, 5, "HTTP/") != 0) {
+    fprintf(stderr, "[ERR] [HTTP] No response from %s\n", host.c_str());
+    return VAACHAK_HTTP_ERR_PROTOCOL;
+  }
+  const size_t space = line.find(' ');
+  out.status = space == std::string::npos ? 0 : atoi(line.c_str() + space + 1);
+  std::string value;
+  size_t headerBytes = 0;
+  while (conn.readLine(line, kMaxHeaderBytes) && !line.empty()) {
+    headerBytes += line.size();
+    if (headerBytes > kMaxHeaderBytes) return VAACHAK_HTTP_ERR_PROTOCOL;
+    if (iequalsPrefix(line, "Location", value)) out.location = value;
+    if (iequalsPrefix(line, "Content-Length", value)) out.length = atoll(value.c_str());
+    if (iequalsPrefix(line, "Transfer-Encoding", value)) {
+      for (size_t i = 0; i < value.size(); ++i) value[i] = static_cast<char>(tolower(value[i]));
+      out.chunked = value.find("chunked") != std::string::npos;
+    }
+  }
+  return 0;
+}
+
+// Writes the body to dest by way of dest.part, with the given permissions.
+int saveBody(Connection& conn, const Response& response, const char* dest, mode_t mode, Progress& progress) {
+  const std::string partPath = std::string(dest) + ".part";
+  const int fd = open(partPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, mode);
+  FILE* out = fd < 0 ? nullptr : fdopen(fd, "wb");
+  if (fd >= 0 && !out) close(fd);
+  if (!out) {
+    fprintf(stderr, "[ERR] [HTTP] Could not write %s (errno %d)\n", partPath.c_str(), errno);
+    return VAACHAK_HTTP_ERR_WRITE;
+  }
+  int rc = response.chunked ? copyChunked(conn, out, progress) : copyBody(conn, out, response.length, progress);
+  if (fclose(out) != 0 && rc == 0) rc = VAACHAK_HTTP_ERR_WRITE;
+  if (rc == 0 && rename(partPath.c_str(), dest) != 0) rc = VAACHAK_HTTP_ERR_WRITE;
+  if (rc != 0) remove(partPath.c_str());
+  return rc;
+}
+
+const char kUserAgent[] =
+    "User-Agent: VaachakLeisure/1.0 (BlackBerry 10; https://github.com/vaachak-platform/vaachak-bbos10)\r\n";
+
+std::string hostHeader(const Url& url) {
+  const bool defaultPort = (url.tls && url.port == 443) || (!url.tls && url.port == 80);
+  return "Host: " + url.host + (defaultPort ? "" : ":" + std::to_string(url.port)) + "\r\n";
+}
+
 }  // namespace
 
 extern "C" int vaachak_http_tls_error(char* out, size_t out_size) {
@@ -394,9 +454,11 @@ extern "C" int vaachak_http_get(const char* url, const char* dest_path, const ch
   if (!url || !dest_path || !ca_file) return VAACHAK_HTTP_ERR_URL;
   if (received) *received = 0;
   if (total) *total = -1;
-  Progress progress = {cancel, received, total};
+  Progress progress = {};
+  progress.cancel = cancel;
+  progress.received = received;
+  progress.total = total;
   std::string current = url;
-  const std::string partPath = std::string(dest_path) + ".part";
   // Credentials in the first URL (a personal OPDS catalog) go only to that
   // host, never to wherever it redirects.
   // The sign-in goes only to the same scheme, host and port it was given for.
@@ -420,40 +482,18 @@ extern "C" int vaachak_http_get(const char* url, const char* dest_path, const ch
     Connection conn;
     int rc = conn.open(parsed, ca_file, cancel);
     if (rc != 0) return rc;
-    const bool defaultPort = (parsed.tls && parsed.port == 443) || (!parsed.tls && parsed.port == 80);
     const std::string request =
-        "GET " + parsed.path + " HTTP/1.1\r\nHost: " + parsed.host +
-        (defaultPort ? "" : ":" + std::to_string(parsed.port)) +
-        "\r\nUser-Agent: VaachakLeisure/1.0 (BlackBerry 10; https://github.com/vaachak-platform/vaachak-bbos10)\r\n" +
+        "GET " + parsed.path + " HTTP/1.1\r\n" + hostHeader(parsed) + kUserAgent +
         (parsed.host == authHost && parsed.tls == authTls && parsed.port == authPort ? authHeader : std::string()) +
         "Accept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
     if (!conn.writeAll(request)) return VAACHAK_HTTP_ERR_IO;
 
-    std::string line;
-    if (!conn.readLine(line, kMaxHeaderBytes) || line.compare(0, 5, "HTTP/") != 0) {
-      fprintf(stderr, "[ERR] [HTTP] No response from %s\n", parsed.host.c_str());
-      return VAACHAK_HTTP_ERR_PROTOCOL;
-    }
-    const size_t space = line.find(' ');
-    const int status = space == std::string::npos ? 0 : atoi(line.c_str() + space + 1);
-    // 1xx responses (100 Continue) carry no body; skip to the real one.
-    std::string location;
-    std::string value;
-    long long length = -1;
-    bool chunked = false;
-    size_t headerBytes = 0;
-    while (conn.readLine(line, kMaxHeaderBytes) && !line.empty()) {
-      headerBytes += line.size();
-      if (headerBytes > kMaxHeaderBytes) return VAACHAK_HTTP_ERR_PROTOCOL;
-      if (iequalsPrefix(line, "Location", value)) location = value;
-      if (iequalsPrefix(line, "Content-Length", value)) length = atoll(value.c_str());
-      if (iequalsPrefix(line, "Transfer-Encoding", value)) {
-        for (size_t i = 0; i < value.size(); ++i) value[i] = static_cast<char>(tolower(value[i]));
-        chunked = value.find("chunked") != std::string::npos;
-      }
-    }
-    if (status >= 300 && status < 400 && status != 304 && !location.empty()) {
-      current = resolveLocation(parsed, location);
+    Response response;
+    rc = readHead(conn, parsed.host, response);
+    if (rc != 0) return rc;
+    const int status = response.status;
+    if (status >= 300 && status < 400 && status != 304 && !response.location.empty()) {
+      current = resolveLocation(parsed, response.location);
       // Never follow a secure page to a plain-text one.
       if (parsed.tls && current.compare(0, 8, "https://") != 0) {
         fprintf(stderr, "[ERR] [HTTP] Refused a redirect from https to %s\n", current.c_str());
@@ -462,21 +502,11 @@ extern "C" int vaachak_http_get(const char* url, const char* dest_path, const ch
       continue;
     }
     if (status < 200) return VAACHAK_HTTP_ERR_PROTOCOL;
-    if (total) *total = chunked ? -1 : length;
+    if (total) *total = response.chunked ? -1 : response.length;
 
     // Owner read/write, others read: books land in the shared folder.
-    const int fd = open(partPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    FILE* out = fd < 0 ? nullptr : fdopen(fd, "wb");
-    if (fd >= 0 && !out) close(fd);
-    if (!out) {
-      fprintf(stderr, "[ERR] [HTTP] Could not write %s (errno %d)\n", partPath.c_str(), errno);
-      return VAACHAK_HTTP_ERR_WRITE;
-    }
-    rc = chunked ? copyChunked(conn, out, progress) : copyBody(conn, out, length, progress);
-    if (fclose(out) != 0 && rc == 0) rc = VAACHAK_HTTP_ERR_WRITE;
-    if (rc == 0 && rename(partPath.c_str(), dest_path) != 0) rc = VAACHAK_HTTP_ERR_WRITE;
+    rc = saveBody(conn, response, dest_path, 0644, progress);
     if (rc != 0) {
-      remove(partPath.c_str());
       if (rc != VAACHAK_HTTP_ERR_CANCELLED) fprintf(stderr, "[ERR] [HTTP] Download of %s failed (%d)\n", url, rc);
       return rc;
     }
@@ -485,4 +515,40 @@ extern "C" int vaachak_http_get(const char* url, const char* dest_path, const ch
   }
   fprintf(stderr, "[ERR] [HTTP] Too many redirects for %s\n", url);
   return VAACHAK_HTTP_ERR_REDIRECTS;
+}
+
+extern "C" int vaachak_http_request(const char* method, const char* url, const char* headers, const char* body,
+                                    size_t body_size, const char* dest_path, const char* ca_file, long long max_bytes,
+                                    volatile int* cancel) {
+  if (!method || !url || !dest_path || !ca_file || (body_size > 0 && !body)) return VAACHAK_HTTP_ERR_URL;
+  const std::string verb = method;
+  Url parsed;
+  if ((verb != "GET" && verb != "POST") || !parseUrl(url, parsed) || !parsed.tls || !parsed.userinfo.empty()) {
+    fprintf(stderr, "[ERR] [HTTP] Refused a request that is not plain https\n");
+    return VAACHAK_HTTP_ERR_URL;
+  }
+  Connection conn;
+  int rc = conn.open(parsed, ca_file, cancel);
+  if (rc != 0) return rc;
+  std::string request = verb + " " + parsed.path + " HTTP/1.1\r\n" + hostHeader(parsed) + kUserAgent +
+                        "Accept: */*\r\nAccept-Encoding: identity\r\nConnection: close\r\n";
+  if (headers) request += headers;
+  if (verb == "POST") request += "Content-Length: " + std::to_string(body_size) + "\r\n";
+  request += "\r\n";
+  if (body_size > 0) request.append(body, body_size);
+  if (!conn.writeAll(request)) return VAACHAK_HTTP_ERR_IO;
+  Response response;
+  rc = readHead(conn, parsed.host, response);
+  if (rc != 0) return rc;
+  if (response.status < 200) return VAACHAK_HTTP_ERR_PROTOCOL;
+  Progress progress = {};
+  progress.cancel = cancel;
+  progress.limit = max_bytes;
+  // Private to the app: answers quote the book.
+  rc = saveBody(conn, response, dest_path, 0600, progress);
+  if (rc != 0) return rc;
+  if (response.status != 200) {
+    fprintf(stderr, "[INF] [HTTP] %s answered %d\n", parsed.host.c_str(), response.status);
+  }
+  return response.status;
 }

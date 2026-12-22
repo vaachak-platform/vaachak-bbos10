@@ -32,12 +32,9 @@ TabbedPane {
     }
     Tab {
         title: qsTr("Comics")
-        description: qsTr("%1 CBZ files").arg(library.comics.length)
+        description: library.comicCount == 1 ? qsTr("1 comic") : qsTr("%1 comics").arg(library.comicCount)
         imageSource: "asset:///images/tab_comics.png"
-        PlaceholderTab {
-            heading: qsTr("Comics")
-            body: qsTr("%1 CBZ files found. The comic reader comes in a later release.").arg(library.comics.length)
-        }
+        ComicsTab {}
     }
     Tab {
         title: qsTr("Audiobooks")
@@ -45,6 +42,17 @@ TabbedPane {
             : (audio.books.length == 1 ? qsTr("1 audiobook") : qsTr("%1 audiobooks").arg(audio.books.length))
         imageSource: "asset:///images/tab_audio.png"
         AudioTab {}
+    }
+    Tab {
+        title: qsTr("Highlights & notes")
+        description: highlights.count == 0 ? qsTr("From every book") : qsTr("%1 saved").arg(highlights.count)
+        imageSource: "asset:///images/tab_highlights.png"
+        HighlightsTab {
+            onOpenHighlight: {
+                tabs.activeTab = booksTab;
+                booksNav.openHighlight(id);
+            }
+        }
     }
     Tab {
         title: qsTr("Collections")
@@ -56,7 +64,7 @@ TabbedPane {
     }
     Tab {
         title: qsTr("Settings")
-        description: qsTr("Reading, library, about")
+        description: qsTr("Reading, Ask AI, library, about")
         imageSource: "asset:///images/tab_settings.png"
         SettingsTab {}
     }

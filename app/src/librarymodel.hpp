@@ -16,7 +16,7 @@ class LibraryModel : public QObject {
   Q_PROPERTY(QString view READ view WRITE setView NOTIFY changed)
   Q_PROPERTY(QString sortMode READ sortMode WRITE setSortMode NOTIFY changed)
   Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY changed)
-  Q_PROPERTY(QStringList comics READ comics NOTIFY changed)
+  Q_PROPERTY(int comicCount READ comicCount NOTIFY changed)
   Q_PROPERTY(QStringList audiobooks READ audiobooks NOTIFY changed)
   Q_PROPERTY(QStringList folders READ folders CONSTANT)
 
@@ -32,10 +32,13 @@ class LibraryModel : public QObject {
   void setSortMode(const QString& mode);
   QString filter() const { return m_filter; }
   void setFilter(const QString& filter);
-  QStringList comics() const { return m_comics; }
+  int comicCount() const { return m_comics.size(); }
   QStringList audiobooks() const { return m_audiobooks; }
   QStringList folders() const;
 
+  // Comics matching query: the ones being read first (newest first), then
+  // the rest by title.
+  Q_INVOKABLE QVariantList comicShelf(const QString& query) const;
   Q_INVOKABLE void setFinished(const QString& path, bool finished);
   Q_INVOKABLE bool removeBook(const QString& path);
   Q_INVOKABLE QVariantMap bookInfo(const QString& path) const;
@@ -46,8 +49,15 @@ class LibraryModel : public QObject {
   void onBookOpened(const QString& path, const QString& title, const QString& author);
   void onPositionChanged(const QString& path, double progress);
 
+  void onComicFinished(const QString& path, bool finished);
+  void onCoverReady(const QString& path, const QString& url);
+
  signals:
   void changed();
+  // One book or comic got its cover; the lists need not be rebuilt.
+  void coverChanged(const QString& path, const QString& url);
+  // Files whose covers should be looked up.
+  void coversWanted(const QStringList& paths);
   // EPUBs whose title and author are not known yet.
   void metadataWanted(const QStringList& paths);
 

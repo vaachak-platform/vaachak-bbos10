@@ -8,7 +8,7 @@
 [![UI: Cascades / Qt 4.8](https://img.shields.io/badge/UI-Cascades%20%7C%20Qt%204.8-41cd52)](app/)
 [![Engine: C%2B%2B20](https://img.shields.io/badge/engine-C%2B%2B20-00599c)](engine/)
 
-An offline-first reader and audiobook player for BlackBerry 10, built as a
+An offline-first book and comic reader and audiobook player for BlackBerry 10, built as a
 native Cascades app. It reuses the C++ reading engine of
 [vaachak-sticky](https://github.com/vaachak-platform/vaachak-sticky), so
 books lay out the same way as on the Vaachak e-reader and the Android app.
@@ -23,21 +23,30 @@ are supported by the layout.
   <img src="docs/screenshots/audio-player.png" width="170" alt="Audiobook player">
 </p>
 
-## What it does (1.0.2)
+## What it does (1.1.0)
 
 **Books**
 
-- EPUB and TXT, with pictures, anti-aliased text in the phone's own fonts
+- EPUB and TXT, with covers, colour pictures, anti-aliased text in the phone's own fonts
   or your TTF/OTF fonts, and books in Indian languages (Hindi, Marathi,
   Gujarati, Bengali, Tamil and more).
 - Reader settings like the Android app, inside the book and in Settings,
   with a live preview: page colour, font, eleven text sizes, alignment, line
   height, letter and word spacing, margins, paragraph gap and indent,
   hyphenation, and the book's own styles on or off.
-- Contents, bookmarks, search inside the book, footnote pop-ups and StarDict
-  dictionary lookup (touch and hold a word).
+- Contents, bookmarks, search inside the book and footnote pop-ups.
+- Touch and hold to select text: look a word up in your StarDict
+  dictionaries, highlight it with a tag and a note, copy it, or ask AI.
+- Highlights and notes from every book in one searchable list.
+- Optional Ask AI (Explain, Who?, Visualize, Recap) with your own Gemini key
+  and Cloudflare image endpoint. Nothing is sent until you tap one of them.
 - Library with Recent and All, Continue Reading, search, sort and an Active
   Frame showing the current book.
+
+**Comics**
+
+- CBZ files in colour: whole page, full width or one long strip for webtoons,
+  pinch to zoom, and right-to-left reading for manga.
 
 **Catalogs**
 
@@ -56,8 +65,8 @@ are supported by the layout.
 - Plays on with the screen locked or the app minimized, with lock-screen and
   headset controls, and resumes where you stopped.
 
-**Comics** arrive in the next release. See [docs/roadmap.md](docs/roadmap.md)
-and the [CHANGELOG](CHANGELOG.md).
+What comes next is in [docs/roadmap.md](docs/roadmap.md); what changed is in
+the [CHANGELOG](CHANGELOG.md).
 
 New here? Read the [user guide](docs/user-guide.md).
 
@@ -66,6 +75,7 @@ New here? Read the [user guide](docs/user-guide.md).
 | What | Where |
 | --- | --- |
 | Books (EPUB, TXT) | Books, Documents or Downloads, or the media card |
+| Comics (CBZ) | The same folders as books |
 | Audiobooks | An `Audiobooks` folder in the shared storage or on the card (one folder per book, or single M4B files); M4B files anywhere above |
 | Fonts (TTF, OTF) | Documents/Fonts |
 | Dictionaries (StarDict `.ifo`, `.idx`, `.dict` or `.dict.dz`) | Documents/Dictionaries, one folder per dictionary |
@@ -124,12 +134,13 @@ mkdir -p /tmp/sd/books && cp third_party/vaachak-sticky/test/epubs/test_kerning_
 
 ```
 app/                 Cascades app (Qt 4.8 + QML, C++03), built with the BB10 NDK
-  src/               Library, reader, catalogs, audiobooks (bb::multimedia)
-  assets/            QML screens and icons
+  src/               Library, reader, highlights, Ask AI, comics, catalogs,
+                     audiobooks (bb::multimedia)
+  assets/            QML screens, icons and the web reader's script
 engine/              Reading engine as a shared library with a C API
   include/           vaachak_engine.h: the only header the app uses
   port/              BB10 replacements for the e-ink HAL (memory display)
-  src/               C API: books, HTTPS client, audiobook probe
+  src/               C API: books, archives, HTTPS client, audiobook probe
 tools/vaachak-render Headless tool: EPUB page -> image, audiobook details
 tools/icons          Generates the app's action and tab icons
 toolchain/           GCC 9 cross-compiler image for the engine

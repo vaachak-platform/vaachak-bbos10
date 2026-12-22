@@ -108,6 +108,25 @@ VAACHAK_API int vaachak_book_render_page(vaachak_book* book, int spine_index, in
                                          size_t gray_out_size);
 
 /*
+ * As vaachak_book_render_page, with flags. VAACHAK_RENDER_NO_IMAGES leaves
+ * the pictures blank, for an app that draws them itself in full colour (see
+ * vaachak_book_page_images).
+ */
+#define VAACHAK_RENDER_NO_IMAGES 1u
+VAACHAK_API int vaachak_book_render_page_ex(vaachak_book* book, int spine_index, int page_index, unsigned flags,
+                                            uint8_t* gray_out, size_t gray_out_size);
+
+/* A picture on a page, in page pixels. */
+typedef struct vaachak_page_image {
+  int x, y, width, height;
+  char path[512]; /* the original JPEG, PNG or GIF, extracted to the cache; "" if that failed */
+} vaachak_page_image;
+
+/* Fills up to max_images pictures on a page and returns how many, or a negative error. */
+VAACHAK_API int vaachak_book_page_images(vaachak_book* book, int spine_index, int page_index,
+                                         vaachak_page_image* images, int max_images);
+
+/*
  * Table of contents. Titles are owned by the book and valid until the next
  * vaachak_book_toc_title call or until the book is closed.
  * vaachak_book_toc_spine returns the spine index an entry points to, or a
@@ -166,6 +185,18 @@ VAACHAK_API int vaachak_http_get(const char* url, const char* dest_path, const c
                                  long long* received, long long* total);
 
 /*
+ * Sends one request with a body (Ask AI) and writes the answer, whatever its
+ * status, to dest_path. headers is zero or more "Name: value" lines, each
+ * ending in "\r\n"; it may hold a key, so it is never logged. Only https URLs,
+ * and redirects are not followed, so a key goes nowhere else. method is
+ * "GET" or "POST". Fails with VAACHAK_HTTP_ERR_WRITE when the answer is
+ * larger than max_bytes. Returns as vaachak_http_get does.
+ */
+VAACHAK_API int vaachak_http_request(const char* method, const char* url, const char* headers, const char* body,
+                                     size_t body_size, const char* dest_path, const char* ca_file, long long max_bytes,
+                                     volatile int* cancel);
+
+/*
  * The most recent VAACHAK_HTTP_ERR_TLS failure: copies a one-line English
  * description (the failed step and wolfSSL's reason) into out, truncated to
  * out_size, and returns wolfSSL's error code (0 when none has failed yet).
@@ -194,6 +225,29 @@ typedef struct vaachak_search_hit {
 VAACHAK_API int vaachak_book_search_spine(vaachak_book* book, int spine_index, const char* query,
                                           vaachak_search_hit* hits, int max_hits);
 
+/* One word on a page: where it is (page pixels) and where it is in the chapter. */
+typedef struct vaachak_word {
+  int x, y, width, height;
+  int text_start; /* byte range in the text buffer */
+  int text_length;
+  int offset;           /* characters (not counting spaces) before it in the chapter */
+  int length;           /* and in it; both stay the same when the layout changes */
+  uint8_t space_before; /* a space separates it from the word before */
+  uint8_t joins_next;   /* split at the end of a line: the next word continues it */
+  uint8_t link;         /* part of a link */
+} vaachak_word;
+
+/*
+ * The words of a page in reading order, for selecting text and drawing
+ * highlights. Their UTF-8 text is packed into text. Returns how many were
+ * written (at most max_words), or a negative error.
+ */
+VAACHAK_API int vaachak_book_page_words(vaachak_book* book, int spine_index, int page_index, vaachak_word* words,
+                                        int max_words, char* text, size_t text_size);
+
+/* The page of a chapter that holds a vaachak_word offset, or a negative error. */
+VAACHAK_API int vaachak_book_page_for_offset(vaachak_book* book, int spine_index, int offset);
+
 /* What a touch on a page landed on. */
 typedef struct vaachak_hit {
   char word[128];  /* the word under the finger, punctuation trimmed */
@@ -209,6 +263,22 @@ typedef struct vaachak_hit {
  * text, or a negative error.
  */
 VAACHAK_API int vaachak_book_hit(vaachak_book* book, int spine_index, int page_index, int x, int y, vaachak_hit* out);
+
+/*
+ * Archives (comics, covers). path is a logical path under storage_root and
+ * dest_path a logical path to write. vaachak_zip_list calls found once per
+ * file in the archive, in the archive's order.
+ */
+typedef void (*vaachak_zip_found)(void* context, const char* name);
+VAACHAK_API int vaachak_zip_list(const char* path, vaachak_zip_found found, void* context);
+VAACHAK_API int vaachak_zip_extract(const char* path, const char* name, const char* dest_path);
+
+/*
+ * Writes an EPUB's cover picture (the original JPEG, PNG or GIF) to
+ * dest_path, without laying the book out. Returns VAACHAK_ERR_RANGE when the
+ * book has none.
+ */
+VAACHAK_API int vaachak_epub_cover(const char* path, const char* dest_path);
 
 /*
  * StarDict dictionary lookup. dict_base is the dictionary's path without

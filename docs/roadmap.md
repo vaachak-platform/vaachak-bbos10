@@ -48,6 +48,7 @@ that runs.
     live preview, Display (page colour, font, eleven text sizes) and Layout
     (alignment, line height, letter and word spacing, margins, paragraph
     gap and indent, hyphenation, reset), plus the book's own styles on/off.
+- [x] Covers, colour pictures, text selection, highlights and notes (1.1.0).
 - [ ] Library index in SQLite (today: QSettings, fine for hundreds of books).
 - [ ] Collections.
 
@@ -68,11 +69,12 @@ that runs.
 - [ ] TTS: no public BB10 TTS API was found; evaluate eSpeak-NG (has Hindi
       and Gujarati voices).
 
-## Phase 4: Comics (next release)
+## Phase 4: Comics (done in 1.1.0)
 
-- CBZ via sticky's `lib/ZipFile` (miniz). One-page-at-a-time decode with
-  `QImageReader::setScaledSize`, 3-page ring buffer.
-- LTR/RTL pager and vertical webtoon scroll.
+- [x] CBZ via sticky's `lib/ZipFile` (miniz), one page at a time in colour,
+      with the pages around it kept ready.
+- [x] Whole page, full width and long strip (webtoon) views, pinch to zoom,
+      left-to-right and right-to-left.
 - CBR is not planned (unrar licence).
 
 ## Phase 5: Network
@@ -81,4 +83,5 @@ that runs.
   uses wolfSSL (TLS 1.2/1.3, SNI) with Mozilla's CA list, used by the
   catalogs.
 - KOReader sync.
-- Vaachak Sync Server and optional AI features.
+- [x] Optional Ask AI with the reader's own keys (1.1.0).
+- Vaachak Sync Server.

@@ -1,7 +1,7 @@
 # Vaachak Leisure user guide
 
-Vaachak Leisure is an offline-first reader and audiobook player for
-BlackBerry 10. It runs on rooted phones only (see [Install](../README.md#install)).
+Vaachak Leisure is an offline-first book and comic reader and audiobook
+player for BlackBerry 10. It runs on rooted phones only (see [Install](../README.md#install)).
 Screenshots in this guide were captured with
 [`scripts/bb10-screenshots.py`](screenshots/README.md).
 
@@ -13,6 +13,7 @@ Connect the phone over USB or Wi-Fi file sharing and copy files in, then tap
 | What | Where |
 | --- | --- |
 | Books (EPUB, TXT) | Books, Documents or Downloads, or the media card |
+| Comics (CBZ) | The same folders as books |
 | Audiobooks | An `Audiobooks` folder in shared storage or on the card: one folder per book, or single M4B files |
 | Fonts (TTF, OTF) | Documents/Fonts |
 | Dictionaries (StarDict) | Documents/Dictionaries, one folder per dictionary (`.ifo`, `.idx`, `.dict` or `.dict.dz`) |
@@ -22,8 +23,9 @@ If something will not open, the reason is written to
 
 ## The tabs
 
-The app opens on a tab menu: **Books**, **Catalogs**, **Comics** (coming in
-the next release), **Audiobooks**, **Collections** (coming) and **Settings**.
+The app opens on a tab menu: **Books**, **Catalogs**, **Comics**,
+**Audiobooks**, **Highlights & notes**, **Collections** (coming) and
+**Settings**.
 
 ## Books
 
@@ -63,7 +65,9 @@ the next release), **Audiobooks**, **Collections** (coming) and **Settings**.
 - **Contents** jumps between chapters. **Bookmarks** lists your bookmarks
   and notes; **Search** looks inside the book.
 - Tap a note marker to read the footnote in a pop-up.
-- Touch and hold a word to look it up in your StarDict dictionaries.
+- Touch and hold a word to select it. Its meaning from your StarDict
+  dictionaries appears with buttons to highlight, add a note, ask AI or copy.
+  See [Selecting text](#selecting-text).
 - **Text** opens the reader settings with a live preview: page colour
   (Paper, Sepia, Night), font, eleven text sizes, alignment, line height,
   letter and word spacing, margins, paragraph gap and indent, hyphenation,
@@ -78,6 +82,63 @@ the next release), **Audiobooks**, **Collections** (coming) and **Settings**.
   <td align="center"><img src="screenshots/reader-dictionary.png" width="180" alt="Dictionary lookup"><br><sub>Dictionary lookup</sub></td>
 </tr>
 </table>
+
+## Selecting text
+
+Touch and hold a word. Keep your finger down and move it to select more, or
+lift it and drag either blue handle. Tap elsewhere to let go.
+
+- **Highlight** marks the text with the tag you used last. **Note** lets you
+  choose the tag (General, Research, Quotes, Characters or Recap) and write a
+  note. A highlight with a note is underlined.
+- Tap a highlight in the middle of the page to change its tag or note, or to
+  delete it.
+- **Highlights & notes** in the reader's menu lists the ones in this book;
+  the **Highlights & notes** tab has every book's, by tag, with search. Tap
+  one to go to it.
+- **Copy** puts the text on the clipboard.
+
+Highlights are kept on the phone, inside the app. Deleting the app deletes
+them.
+
+## Ask AI
+
+Ask AI is optional and needs a network connection. Everything else works
+without it.
+
+1. Get a Gemini key from [Google AI Studio](https://aistudio.google.com/).
+2. In **Settings**, **Ask AI**, type it in and tap **Save key**, choose a
+   model from the list, and tap **Test**.
+
+Then select some text, tap **Ask AI**, and choose:
+
+- **Explain**: what it means.
+- **Who?**: who a character is, without spoilers.
+- **Visualize**: a picture of it. This needs your own Cloudflare Workers AI
+  image endpoint, set in the same place.
+
+**Recap with AI** in the reader's menu tells the story so far from your
+highlights and the page you are on. An answer can be saved to your
+highlights.
+
+The text you ask about, and for a recap your recent highlights in that book
+and the text of the page, goes to Google (or, for Visualize, to your
+endpoint), and only when you tap one of these. Answers can be wrong.
+**Offline mode** in Settings stops all of it. Your keys are kept on the phone
+without encryption, where someone with root access to it could read them.
+
+## Comics
+
+Copy CBZ files to the same folders as books, then tap **Rescan**. (CBR files
+have to be converted to CBZ first.)
+
+- Tap the right side for the next page and the left side for the previous
+  one, or swipe. Tap the middle for the controls and the page slider.
+- Pinch to zoom and drag to look around.
+- **Whole page** fits a page to the screen, **Full width** makes it as wide
+  as the screen, and **Long strip** joins the pages for webtoons.
+- **Read right to left**, in the menu, swaps the sides for manga. It is
+  remembered for each comic.
 
 ## Catalogs
 
@@ -128,7 +189,7 @@ everything else works offline.
 </table>
 
 Reader defaults (the same options as the Text panel in a book), the
-audiobook skip-back and skip-forward lengths, and **About** with the
+[Ask AI](#ask-ai), the audiobook skip-back and skip-forward lengths, and **About** with the
 version. Fonts and dictionaries are picked up from the folders above.
 
 ## Active Frame
@@ -149,4 +210,6 @@ continue.
 | A book is missing | Check the folder in the table above, then tap Rescan |
 | A book will not open | Read `documents/vaachak-leisure-log.txt` |
 | The phone refuses the install with `failure 881` | It is not rooted; see the README |
+| A comic says no pages could be read | It may be a CBR renamed to CBZ; convert it to a real CBZ (ZIP) file |
+| Ask AI is refused | Check the key and model in Settings, and that Offline mode is off |
 | Catalog downloads fail | Check Wi-Fi; the log file names the cause |

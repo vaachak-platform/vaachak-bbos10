@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Fixtures for test/engine-extras.sh: an EPUB with notes, text files and a
-tiny StarDict dictionary. Usage: make_fixtures.py <sd_root> <work_dir>"""
+"""Fixtures for test/engine-extras.sh: an EPUB with notes, one with a cover, a
+comic, text files and a tiny StarDict dictionary. Usage: make_fixtures.py <sd_root> <work_dir>"""
 import os
 import struct
 import sys
 import zipfile
+import zlib
 
 sd, work = sys.argv[1], sys.argv[2]
 os.makedirs(os.path.join(sd, "books"), exist_ok=True)
@@ -46,6 +47,47 @@ with zipfile.ZipFile(os.path.join(sd, "books", "notes.epub"), "w") as z:
                "<i>A History of Things</i>, 1901, p. 42. "
                '<a href="ch.xhtml#noteref-1" epub:type="backlink">&#x21A9;</a></p></li></ol></section>'
                "</body></html>")
+
+
+
+def png(width, height, colour):
+    """A plain picture."""
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    rows = (b"\0" + bytes(colour) * width) * height
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+# A cover named only in the EPUB 2 way, and a page with a picture on it.
+cover = png(60, 90, (0, 168, 223))
+with open(os.path.join(work, "cover.png"), "wb") as f:
+    f.write(cover)
+with zipfile.ZipFile(os.path.join(sd, "books", "covered.epub"), "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+    z.writestr("META-INF/container.xml",
+               '<?xml version="1.0"?><container version="1.0" '
+               'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles>'
+               '<rootfile full-path="content.opf" media-type="application/oebps-package+xml"/>'
+               "</rootfiles></container>")
+    z.writestr("content.opf",
+               '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" '
+               'unique-identifier="i"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+               '<dc:identifier id="i">c</dc:identifier><dc:title>Covered</dc:title><dc:language>en</dc:language>'
+               '<meta name="cover" content="pic"/></metadata><manifest>'
+               '<item id="pic" href="art/front.png" media-type="image/png"/>'
+               '<item id="c" href="c.xhtml" media-type="application/xhtml+xml"/>'
+               '</manifest><spine><itemref idref="c"/></spine></package>')
+    z.writestr("art/front.png", cover)
+    z.writestr("c.xhtml",
+               '<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>t</title></head><body>'
+               '<p><img src="art/front.png" alt="front"/></p>'
+               + "".join("<p>Paragraph %d has a few words of its own to find again.</p>" % i for i in range(60))
+               + "</body></html>")
+
+with zipfile.ZipFile(os.path.join(sd, "books", "comic.cbz"), "w") as z:
+    for number in (1, 2, 10):
+        z.writestr("Pages/page %d.png" % number, png(8, 12, (number * 20, 0, 0)))
 
 english = ("Title page line\n\nCHAPTER I.\n\nIt was a \u201cdark\u201d and stormy night.\n"
            "This line continues the paragraph.\n\nCHAPTER II.\n\n"

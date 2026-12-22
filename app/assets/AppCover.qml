@@ -22,7 +22,17 @@ Container {
         rightPadding: 20
         topPadding: 20
         bottomPadding: 20
+        ImageView {
+            visible: library.continueBook.cover != undefined && library.continueBook.cover != ""
+            imageSource: library.continueBook.cover != undefined ? library.continueBook.cover : ""
+            horizontalAlignment: HorizontalAlignment.Fill
+            scalingMethod: ScalingMethod.AspectFit
+            layoutProperties: StackLayoutProperties {
+                spaceQuota: 1
+            }
+        }
         Container {
+            visible: library.continueBook.cover == undefined || library.continueBook.cover == ""
             horizontalAlignment: HorizontalAlignment.Fill
             background: Color.create(library.continueBook.color != undefined ? library.continueBook.color : "#3B5B7A")
             leftPadding: 14
