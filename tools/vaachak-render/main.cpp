@@ -20,6 +20,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -43,7 +44,19 @@ int main(int argc, char** argv) {
     return rc == VAACHAK_OK ? 0 : 1;
   }
   if (argc == 5 && std::string(argv[1]) == "--dict") {
-    const std::string base = std::string(argv[2]) + argv[3];
+    // Only a dictionary that is there under the storage root is opened.
+    if (chdir(argv[2]) != 0) return 1;
+    std::string base;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(".")) {
+      std::filesystem::path found = entry.path();  // "./dict/test/test.idx"
+      if (found.extension() != ".idx") continue;
+      found.replace_extension();
+      if (found.string().substr(1) == argv[3]) base = found.string();
+    }
+    if (base.empty()) {
+      fprintf(stderr, "no dictionary %s under %s\n", argv[3], argv[2]);
+      return 1;
+    }
     char name[128];
     vaachak_dictionary_name(base.c_str(), name, sizeof name);
     char headword[128];

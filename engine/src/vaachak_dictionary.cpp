@@ -293,7 +293,9 @@ bool unpackWhole(const std::string& packed, uint64_t start, const std::string& p
   fprintf(stderr, "[INF] [DICT] Unpacking %s once\n", packed.c_str());
   const std::string part = plain + ".part";
   FILE* in = fopen(packed.c_str(), "rb");
-  FILE* out = fopen(part.c_str(), "wb");
+  const int fd = open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  FILE* out = fd >= 0 ? fdopen(fd, "wb") : nullptr;
+  if (fd >= 0 && !out) close(fd);
   const std::unique_ptr<tinfl_decompressor> inflator(new (std::nothrow) tinfl_decompressor);
   std::vector<unsigned char> input(65536);
   std::vector<unsigned char> window(TINFL_LZ_DICT_SIZE);
