@@ -22,9 +22,9 @@ shot reader-category    Same selection, tap Highlight, so the categories show
 shot reader-note        Select some text, tap Note, choose a category and type a short note
 shot reader-highlights  Reader menu, Highlights & notes, with two or three saved
 shot reader-ask-ai      Select a sentence, Ask AI, Explain, with the answer showing
-shot highlights         Highlights & notes tab
-shot comics             Comics tab with covers
-shot comic-page         A comic page, controls showing
+shot highlights         Highlights & notes in the main menu, with highlights from two or more books
+shot comics             Comics tab with covers (only comics you may publish)
+shot comic-page         A page of such a comic, controls showing
 shot catalogs           Catalogs tab
 shot catalog-feed       Open Project Gutenberg and show a feed with covers
 shot catalog-add        Add catalog sheet
@@ -35,7 +35,7 @@ shot audio-chapters     Player, Chapters sheet
 shot audio-speed-sleep  Player, speed and sleep timer options
 shot audio-mini         Leave the player; show the mini player over the shelf
 shot settings           Settings tab, top
-shot settings-ai         Settings tab, scrolled to Ask AI (never with a key showing)
+shot settings-ai         Settings tab, scrolled to Ask AI (never with a key or your own image endpoint showing)
 shot settings-audio     Settings tab, scrolled to the audiobook skip lengths
 shot settings-about     Settings tab, scrolled to About
 shot active-frame       Minimise the app; show the Active Frame on the home screen
