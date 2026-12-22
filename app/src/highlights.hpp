@@ -38,7 +38,7 @@ class HighlightStore : public QObject {
   // Adds a highlight (without an id) and returns its new id.
   QString add(const QVariantMap& highlight);
   // The text of a book's latest highlights, for a recap.
-  QString recent(const QString& path, int limit) const;
+  Q_INVOKABLE QString recent(const QString& path, int limit) const;
 
  signals:
   void changed();

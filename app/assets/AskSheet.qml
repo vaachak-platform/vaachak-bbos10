@@ -6,6 +6,8 @@ Sheet {
     id: sheet
 
     property bool isRecap: false
+    // From before the sheet slides in: a refusal comes back at once.
+    property bool inUse: false
     property string question: ""
     property string answerText: ""
     property bool saved: false
@@ -22,6 +24,7 @@ Sheet {
         sheet.isRecap = false;
         sheet.question = text;
         sheet.reset();
+        sheet.inUse = true;
         sheet.open();
     }
 
@@ -29,6 +32,7 @@ Sheet {
         sheet.isRecap = true;
         sheet.question = pageText;
         sheet.reset();
+        sheet.inUse = true;
         sheet.open();
         sheet.askRecap();
     }
@@ -40,7 +44,7 @@ Sheet {
 
     function show(kind, ok, text) {
         // Settings asks for models and tests with the same assistant.
-        if (!sheet.opened || kind == "models" || kind == "test") {
+        if (!sheet.inUse || kind == "models" || kind == "test") {
             return;
         }
         if (ok && kind == "visualize") {
@@ -58,7 +62,10 @@ Sheet {
     }
 
     onCreationCompleted: assistant.answered.connect(sheet.show)
-    onClosed: assistant.cancel()
+    onClosed: {
+        sheet.inUse = false;
+        assistant.cancel();
+    }
 
     Page {
         titleBar: TitleBar {
@@ -128,7 +135,7 @@ Sheet {
                     topMargin: 24
                 }
                 Label {
-                    visible: !assistant.busy && answer.text == "" && !picture.visible
+                    visible: !sheet.isRecap && !assistant.busy && answer.text == "" && !picture.visible
                     text: qsTr("Tap one of the buttons above. The selected text is sent to the AI service you set up in Settings.")
                     multiline: true
                     textStyle.color: Color.create("#B0B0B0")
