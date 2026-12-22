@@ -15,6 +15,7 @@
 //
 // Exit codes: 0 rendered (or the chapter is empty), 1 error, 2 usage,
 // 3 spine index past the end of the book (lets scripts walk every chapter).
+#include <unistd.h>
 #include <vaachak_engine.h>
 
 #include <cstdio>
@@ -73,13 +74,24 @@ int main(int argc, char** argv) {
     vaachak_engine_shutdown();
     return rc == VAACHAK_OK ? 0 : 1;
   }
-  // --request url ca-file body out: POSTs body with a test key, 100000 bytes at most.
-  if (mode == "--request" && argc == 6) {
+  // --request url ca-file body: POSTs body with a test key and prints the
+  // answer, 100000 bytes at most.
+  if (mode == "--request" && argc == 5) {
     const std::string body = argv[4];
+    char folder[] = "/tmp/vaachak-request-XXXXXX";
+    if (!mkdtemp(folder)) return 1;
+    const std::string answer = std::string(folder) + "/answer";
     volatile int cancel = 0;
-    const int rc = vaachak_http_request("POST", argv[2], "x-key: key-1\r\n", body.data(), body.size(), argv[5], argv[3],
-                                        100000, &cancel);
+    const int rc = vaachak_http_request("POST", argv[2], "x-key: key-1\r\n", body.data(), body.size(), answer.c_str(),
+                                        argv[3], 100000, &cancel);
     std::printf("request: %d\n", rc);
+    if (FILE* in = std::fopen(answer.c_str(), "rb")) {
+      char buffer[4096];
+      for (size_t n; (n = std::fread(buffer, 1, sizeof(buffer), in)) > 0;) std::fwrite(buffer, 1, n, stdout);
+      std::fclose(in);
+    }
+    std::remove(answer.c_str());
+    rmdir(folder);
     return 0;
   }
   if (argc != 6) {

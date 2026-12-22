@@ -87,21 +87,21 @@ python3 "$(dirname "$0")/request_server.py" "$work" &
 server=$!
 for _ in $(seq 50); do [ -s "$work/port" ] && break; sleep 0.1; done
 url="https://localhost:$(cat "$work/port")"
-"$render" --request "$url/echo" "$work/ca.pem" '{"q":"é"}' "$work/r1" >"$work/r1.log"
-expect "request: 200" "$work/r1.log"
+"$render" --request "$url/echo" "$work/ca.pem" '{"q":"é"}' >"$work/r1" 2>"$work/r1.log"
+expect "request: 200" "$work/r1"
 expect 'POST key-1 {"q":"é"}' "$work/r1"
-"$render" --request "$url/refused" "$work/ca.pem" x "$work/r2" >"$work/r2.log"
-expect "request: 403" "$work/r2.log"
+"$render" --request "$url/refused" "$work/ca.pem" x >"$work/r2" 2>"$work/r2.log"
+expect "request: 403" "$work/r2"
 expect "no such key" "$work/r2"
-"$render" --request "$url/moved" "$work/ca.pem" x "$work/r3" >"$work/r3.log"
-expect "request: 302" "$work/r3.log"
-"$render" --request "$url/large" "$work/ca.pem" x "$work/r4" >"$work/r4.log"
-expect "request: -" "$work/r4.log"
+"$render" --request "$url/moved" "$work/ca.pem" x >"$work/r3" 2>"$work/r3.log"
+expect "request: 302" "$work/r3"
+"$render" --request "$url/large" "$work/ca.pem" x >"$work/r4" 2>"$work/r4.log"
+expect "request: -" "$work/r4"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=other" -keyout /dev/null -out "$work/other.pem" 2>/dev/null
-"$render" --request "$url/echo" "$work/other.pem" x "$work/r5" >"$work/r5.log"
-expect "request: -" "$work/r5.log"
-"$render" --request "http://localhost:1/echo" "$work/ca.pem" x "$work/r6" >"$work/r6.log"
-expect "request: -" "$work/r6.log"
+"$render" --request "$url/echo" "$work/other.pem" x >"$work/r5" 2>"$work/r5.log"
+expect "request: -" "$work/r5"
+"$render" --request "http://localhost:1/echo" "$work/ca.pem" x >"$work/r6" 2>"$work/r6.log"
+expect "request: -" "$work/r6"
 if grep -q "key-1" "$work"/r?.log; then echo "a key was logged" >&2; exit 1; fi
 
 # Audiobooks: length, tags, chapters and covers straight from the containers.
