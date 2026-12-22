@@ -22,6 +22,29 @@ NavigationPane {
         reader.open(path);
     }
 
+    // Opens a highlight's book there, from the Highlights tab.
+    function openHighlight(id) {
+        if (nav.count() > 1) {
+            if (!reader.goToHighlight(id)) {
+                nav.bookMissing();
+            }
+            return;
+        }
+        var page = readerPageDefinition.createObject();
+        if (reader.goToHighlight(id)) {
+            nav.push(page);
+        } else {
+            page.cleanup();
+            page.destroy();
+            nav.bookMissing();
+        }
+    }
+
+    function bookMissing() {
+        toast.body = qsTr("That book is no longer on the phone.");
+        toast.show();
+    }
+
     function showInfo(path) {
         var info = library.bookInfo(path);
         var lines = [];
@@ -54,6 +77,18 @@ NavigationPane {
         booksModel.append(items);
         nav.shownCount = items.length;
         nav.stale = false;
+    }
+
+    // A cover made in the background, without rebuilding the grid.
+    function showCover(path, url) {
+        for (var i = 0; i < booksModel.size(); ++i) {
+            var item = booksModel.value(i);
+            if (item.path == path) {
+                item.cover = url;
+                booksModel.replace(i, item);
+                return;
+            }
+        }
     }
 
     onPopTransitionEnded: {
@@ -181,6 +216,15 @@ NavigationPane {
                     minWidth: 110
                     background: Color.create(library.continueBook.color != undefined ? library.continueBook.color : "#3B5B7A")
                     rightMargin: 20
+                    layout: DockLayout {
+                    }
+                    ImageView {
+                        visible: library.continueBook.cover != undefined && library.continueBook.cover != ""
+                        imageSource: library.continueBook.cover != undefined ? library.continueBook.cover : ""
+                        horizontalAlignment: HorizontalAlignment.Fill
+                        verticalAlignment: VerticalAlignment.Fill
+                        scalingMethod: ScalingMethod.AspectFill
+                    }
                 }
                 Container {
                     verticalAlignment: VerticalAlignment.Center
@@ -247,78 +291,7 @@ NavigationPane {
 
                 listItemComponents: [
                     ListItemComponent {
-                        Container {
-                            id: cell
-                            horizontalAlignment: HorizontalAlignment.Fill
-                            verticalAlignment: VerticalAlignment.Fill
-
-                            Container {
-                                horizontalAlignment: HorizontalAlignment.Fill
-                                verticalAlignment: VerticalAlignment.Fill
-                                background: Color.create(ListItemData.color)
-                                opacity: cell.ListItem.active ? 0.7 : 1.0
-                                leftPadding: 12
-                                rightPadding: 12
-                                topPadding: 14
-                                bottomPadding: 10
-                                layoutProperties: StackLayoutProperties {
-                                    spaceQuota: 1
-                                }
-                                Label {
-                                    text: ListItemData.title
-                                    multiline: true
-                                    textStyle.base: SystemDefaults.TextStyles.BodyText
-                                    textStyle.fontWeight: FontWeight.Bold
-                                    textStyle.color: Color.White
-                                }
-                                Label {
-                                    text: ListItemData.author
-                                    visible: ListItemData.author != ""
-                                    multiline: true
-                                    textStyle.base: SystemDefaults.TextStyles.SmallText
-                                    textStyle.color: Color.create("#E0E0E0")
-                                }
-                            }
-                            ProgressIndicator {
-                                fromValue: 0
-                                toValue: 1
-                                value: ListItemData.progress
-                                visible: ListItemData.progress > 0 && !ListItemData.finished
-                                topMargin: 6
-                            }
-                            Label {
-                                text: ListItemData.status
-                                textStyle.base: SystemDefaults.TextStyles.SmallText
-                                textStyle.color: ListItemData.finished ? Color.create("#4CAF50")
-                                    : (ListItemData.lastOpened == 0 ? Color.create("#00A8DF") : Color.Gray)
-                            }
-
-                            contextActions: [
-                                ActionSet {
-                                    title: ListItemData.title
-                                    subtitle: ListItemData.author
-                                    ActionItem {
-                                        title: qsTr("Open")
-                                        imageSource: "asset:///images/ic_continue.png"
-                                        onTriggered: cell.ListItem.view.openBook(ListItemData.path)
-                                    }
-                                    ActionItem {
-                                        title: qsTr("Book info")
-                                        imageSource: "asset:///images/ic_info.png"
-                                        onTriggered: cell.ListItem.view.showInfo(ListItemData.path)
-                                    }
-                                    ActionItem {
-                                        title: ListItemData.finished ? qsTr("Mark unread") : qsTr("Mark finished")
-                                        imageSource: "asset:///images/ic_finished.png"
-                                        onTriggered: library.setFinished(ListItemData.path, !ListItemData.finished)
-                                    }
-                                    DeleteActionItem {
-                                        title: qsTr("Delete")
-                                        onTriggered: cell.ListItem.view.confirmDelete(ListItemData.path, ListItemData.title)
-                                    }
-                                }
-                            ]
-                        }
+                        CoverCell {}
                     }
                 ]
 
@@ -333,6 +306,7 @@ NavigationPane {
     onCreationCompleted: {
         refresh();
         library.changed.connect(nav.refresh);
+        library.coverChanged.connect(nav.showCover);
     }
 
     attachedObjects: [
@@ -353,15 +327,15 @@ NavigationPane {
             onFinished: {
                 if (result == SystemUiResult.ConfirmButtonSelection && nav.pendingDelete != "") {
                     if (!library.removeBook(nav.pendingDelete)) {
-                        deleteToast.body = qsTr("Could not delete the file.");
-                        deleteToast.show();
+                        toast.body = qsTr("Could not delete the file.");
+                        toast.show();
                     }
                 }
                 nav.pendingDelete = "";
             }
         },
         SystemToast {
-            id: deleteToast
+            id: toast
         }
     ]
 }

@@ -3,7 +3,7 @@
 
 BB10 tints action-bar icons itself, so they are plain white on transparent.
 Run after changing a shape:  python3 tools/icons/make_icons.py
-Writes app/assets/images/ic_*.png, tab_collections.png, tab_catalog.png and tab_audio.png.
+Writes app/assets/images/ic_*.png, the tab_*.png below and the text selection handles select_*.png.
 """
 from pathlib import Path
 
@@ -123,6 +123,9 @@ def icons():
     save(img, "ic_folder.png")
 
     audio_icons()
+    note_icons()
+    comic_icons()
+    selection_handles()
 
 
 def poly(d, pts):
@@ -166,6 +169,73 @@ def audio_icons():
     d.arc(p(4, 4, 20, 20), start=180, end=360, fill="white", width=W)
     d.rectangle(p(3, 12, 7.5, 20), fill="white"); d.rectangle(p(16.5, 12, 21, 20), fill="white")
     save(img, "tab_audio.png")
+
+
+def note_icons():
+    """Highlights, notes and Ask AI."""
+    for name in ("ic_highlight.png", "tab_highlights.png"):  # a marker over its stroke
+        img, d = canvas()
+        line(d, [(9, 11.5), (16, 4), (20, 8), (12.5, 15), (9, 15), (9, 11.5)])
+        line(d, [(4, 20), (20, 20)])
+        save(img, name)
+    img, d = canvas()  # a page with writing
+    line(d, [(5, 3.5), (15, 3.5), (19, 7.5), (19, 20.5), (5, 20.5), (5, 3.5)])
+    line(d, [(9, 11), (15, 11)]); line(d, [(9, 15.5), (15, 15.5)])
+    save(img, "ic_note.png")
+    img, d = canvas()  # a sparkle
+    poly(d, [(10, 4), (12, 11), (19, 13), (12, 15), (10, 22), (8, 15), (1, 13), (8, 11)])
+    poly(d, [(19, 1.5), (20, 5), (23.5, 6), (20, 7), (19, 10.5), (18, 7), (14.5, 6), (18, 5)])
+    save(img, "ic_ai.png")
+    img, d = canvas()
+    line(d, [(9, 9), (20, 9), (20, 20.5), (9, 20.5), (9, 9)])
+    line(d, [(5.5, 15), (4, 15), (4, 3.5), (15, 3.5), (15, 5.5)])
+    save(img, "ic_copy.png")
+    img, d = canvas()  # a person
+    d.ellipse(p(8, 3.5, 16, 11.5), outline="white", width=W)
+    d.arc(p(4, 14, 20, 28), start=180, end=360, fill="white", width=W)
+    line(d, [(4.8, 20.5), (19.2, 20.5)])
+    save(img, "ic_who.png")
+    img, d = canvas()  # a picture
+    line(d, [(3.5, 5), (20.5, 5), (20.5, 19), (3.5, 19), (3.5, 5)])
+    line(d, [(6.5, 16), (10.5, 11), (13.5, 14.5), (15.5, 12.5), (18, 16)])
+    d.ellipse(p(14.5, 7, 17.5, 10), fill="white")
+    save(img, "ic_visualize.png")
+
+
+def comic_icons():
+    """The comic reader's three ways to show a page, and its direction."""
+    img, d = canvas()
+    line(d, [(6, 3.5), (18, 3.5), (18, 20.5), (6, 20.5), (6, 3.5)])
+    line(d, [(6, 11), (18, 11)]); line(d, [(12, 11), (12, 20.5)])
+    save(img, "ic_fit_page.png")
+    img, d = canvas()
+    line(d, [(3.5, 5), (3.5, 19)]); line(d, [(20.5, 5), (20.5, 19)]); line(d, [(7, 12), (17, 12)])
+    line(d, [(9.5, 9), (6.8, 12), (9.5, 15)]); line(d, [(14.5, 9), (17.2, 12), (14.5, 15)])
+    save(img, "ic_fit_width.png")
+    img, d = canvas()
+    for y in (2.5, 9.5, 16.5):
+        line(d, [(7, y), (17, y), (17, y + 5), (7, y + 5), (7, y)])
+    save(img, "ic_strip.png")
+    img, d = canvas()
+    line(d, [(4, 8), (20, 8)]); line(d, [(16.5, 4.5), (20, 8), (16.5, 11.5)])
+    line(d, [(20, 16), (4, 16)]); line(d, [(7.5, 12.5), (4, 16), (7.5, 19.5)])
+    save(img, "ic_direction.png")
+
+
+def selection_handles():
+    """The drops at the ends of selected text, 48x48, in the app's blue.
+
+    The start handle's point is its top right corner and the end handle's its
+    top left, which SelectionLayer puts at the edge of the text.
+    """
+    size = 48
+    for name, corner in (("select_start.png", size / 2), ("select_end.png", 0)):
+        img = Image.new("RGBA", (size * SCALE, size * SCALE), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.ellipse([0, 0, size * SCALE - 1, size * SCALE - 1], fill="#00A8DF")
+        x = corner * SCALE
+        d.rectangle([x, 0, x + size / 2 * SCALE - 1, size / 2 * SCALE], fill="#00A8DF")
+        img.resize((size, size), Image.LANCZOS).save(OUT / name)
 
 
 if __name__ == "__main__":

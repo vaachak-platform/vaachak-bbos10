@@ -9,20 +9,18 @@
 #include <QUrl>
 #include <QVector>
 #include <QtConcurrentRun>
-#include <bb/ImageData>
-#include <bb/PixelFormat>
-#include <bb/cascades/Image>
+#include <bb/cascades/Container>
+#include <bb/system/Clipboard>
 #include <cstdio>
 
 #include "enginelock.hpp"
+#include "highlights.hpp"
 #include "logfile.hpp"
+#include "pictures.hpp"
 #include "vaachak_engine.h"
 
 namespace {
 
-// Paper and ink per theme (0 paper, 1 sepia, 2 night), as in the approved design.
-const unsigned kPaper[3] = {0xF6F1E7, 0xEFE3C8, 0x000000};
-const unsigned kInk[3] = {0x1F1B16, 0x3B2E1E, 0xC9C4BA};
 // Reader settings. Text sizes match the engine's (vaachak_engine.cpp); the
 // 0.4 settings stored size, spacing and margins as steps, read once by
 // loadStyle() below.
@@ -42,6 +40,7 @@ struct Request {
   int spine;
   int page;        // -1 = last page of the chapter
   float fraction;  // >= 0: pick the page at this fraction of the chapter
+  int offset;      // >= 0: pick the page with this character of the chapter
   int width;
   int height;
   QString txtPath;  // a plain-text book; openPath is its converted EPUB
@@ -52,6 +51,12 @@ const char* const kDictionaryRoots[] = {"/accounts/1000/shared/documents/Diction
                                         "/accounts/1000/shared/misc/Dictionaries",
                                         "/accounts/1000/removable/sdcard/Dictionaries"};
 const int kMaxSearchResults = 300;
+// Pages kept drawn: the one on screen, its neighbours, and where you were.
+const int kMaxPages = 5;
+const int kMaxPageWords = 2000;
+const int kMaxPagePictures = 24;
+// A page slower than this shows the loading indicator.
+const int kSlowMs = 400;
 
 // Scripts the page engine cannot shape (it draws one glyph per character):
 // the Indian languages Vaachak Leisure reads, as BCP 47 primary subtags.
@@ -81,17 +86,72 @@ void removeTree(const QString& path) {
   QDir().rmdir(path);
 }
 
+// The page's words, for selecting text and drawing highlights. The caller
+// holds engineMutex().
+QVector<PageWord> readWords(vaachak_book* book, int spine, int page) {
+  QVector<vaachak_word> found(kMaxPageWords);
+  QByteArray text(64 * 1024, '\0');
+  const int count = vaachak_book_page_words(book, spine, page, found.data(), found.size(), text.data(),
+                                            static_cast<size_t>(text.size()));
+  QVector<PageWord> words;
+  words.reserve(qMax(0, count));
+  for (int i = 0; i < count; ++i) {
+    const vaachak_word& w = found.at(i);
+    PageWord word;
+    word.rect = QRect(w.x, w.y, w.width, w.height);
+    word.text = QString::fromUtf8(text.constData() + w.text_start, w.text_length);
+    word.offset = w.offset;
+    word.length = w.length;
+    word.spaceBefore = w.space_before != 0;
+    word.joinsNext = w.joins_next != 0;
+    word.link = w.link != 0;
+    words << word;
+  }
+  return words;
+}
+
+// Draws the page's text and decodes its pictures in full colour. When a
+// picture cannot be decoded the engine draws them all, in its dithered gray.
+int drawPage(vaachak_book* book, const Request& req, PageData* data, QMutexLocker* lock) {
+  data->gray.resize(req.width * req.height);
+  uint8_t* gray = reinterpret_cast<uint8_t*>(data->gray.data());
+  const size_t size = static_cast<size_t>(data->gray.size());
+  QVector<vaachak_page_image> images(kMaxPagePictures);
+  const int count = vaachak_book_page_images(book, data->spine, data->page, images.data(), images.size());
+  const int rc =
+      vaachak_book_render_page_ex(book, data->spine, data->page, count > 0 ? VAACHAK_RENDER_NO_IMAGES : 0, gray, size);
+  if (rc != VAACHAK_OK) return rc;
+  data->words = readWords(book, data->spine, data->page);
+  if (count <= 0) return rc;
+  // Decoding needs no engine, so let a tap or a lookup in meanwhile.
+  lock->unlock();
+  bool complete = true;
+  for (int i = 0; i < count && complete; ++i) {
+    const vaachak_page_image& image = images.at(i);
+    PagePicture picture;
+    picture.rect = QRect(image.x, image.y, image.width, image.height);
+    if (image.path[0]) picture.image = loadPicture(QString::fromUtf8(image.path), picture.rect.size(), true);
+    if (!picture.image.isNull()) picture.image = picture.image.convertToFormat(QImage::Format_ARGB32);
+    complete = !picture.image.isNull();
+    if (!complete) break;
+    picture.drawing = looksLikeDrawing(picture.image);
+    data->pictures << picture;
+  }
+  lock->relock();
+  if (complete) return rc;
+  data->pictures.clear();
+  return vaachak_book_render_page(book, data->spine, data->page, gray, size);
+}
+
 // Runs on a worker thread.
 BookReader::Job renderJob(Request req) {
   QMutexLocker lock(&engineMutex());
   BookReader::Job job;
   job.opened = 0;
   job.openError = 0;
-  job.spine = req.spine;
-  job.page = req.page;
-  job.pageCount = 0;
+  job.data.spine = req.spine;
+  job.data.page = req.page;
   job.rc = 0;
-  job.progress = 0.0f;
   job.web = false;
   vaachak_book* book = req.book;
   if (!book && !req.txtPath.isEmpty()) {
@@ -136,22 +196,22 @@ BookReader::Job renderJob(Request req) {
       return job;
     }
   }
+  PageData& data = job.data;
   const int spines = vaachak_book_spine_count(book);
-  if (job.spine < 0 || job.spine >= spines) job.spine = 0;
-  job.pageCount = vaachak_book_page_count(book, job.spine);
-  job.rc = job.pageCount;
-  if (job.pageCount <= 0) return job;
-  if (req.fraction >= 0.0f) {
-    job.page = static_cast<int>(req.fraction * job.pageCount);
-  } else if (job.page < 0) {
-    job.page = job.pageCount - 1;
+  if (data.spine < 0 || data.spine >= spines) data.spine = 0;
+  data.pageCount = vaachak_book_page_count(book, data.spine);
+  job.rc = data.pageCount;
+  if (data.pageCount <= 0) return job;
+  if (req.offset >= 0) {
+    data.page = vaachak_book_page_for_offset(book, data.spine, req.offset);
+  } else if (req.fraction >= 0.0f) {
+    data.page = static_cast<int>(req.fraction * data.pageCount);
+  } else if (data.page < 0) {
+    data.page = data.pageCount - 1;
   }
-  if (job.page >= job.pageCount) job.page = job.pageCount - 1;
-  if (job.page < 0) job.page = 0;
-  job.gray.resize(req.width * req.height);
-  job.rc = vaachak_book_render_page(book, job.spine, job.page, reinterpret_cast<uint8_t*>(job.gray.data()),
-                                    static_cast<size_t>(job.gray.size()));
-  job.progress = vaachak_book_progress(book, job.spine, job.page, job.pageCount);
+  data.page = qBound(0, data.page, data.pageCount - 1);
+  job.rc = drawPage(book, req, &data, &lock);
+  data.progress = vaachak_book_progress(book, data.spine, data.page, data.pageCount);
   return job;
 }
 
@@ -211,35 +271,6 @@ QVariantList metadataJob(QStringList paths) {
   return out;
 }
 
-unsigned char mix(unsigned ink, unsigned paper, int shift, unsigned v) {
-  const int a = (ink >> shift) & 0xFF;
-  const int b = (paper >> shift) & 0xFF;
-  return static_cast<unsigned char>(a + (b - a) * static_cast<int>(v) / 255);
-}
-
-// Engine gray (0 black .. 255 white) to the theme's ink .. paper colours.
-QVariant toImage(const QByteArray& gray, int width, int height, int theme) {
-  unsigned char lut[256][3];
-  for (unsigned v = 0; v < 256; ++v) {
-    lut[v][0] = mix(kInk[theme], kPaper[theme], 16, v);
-    lut[v][1] = mix(kInk[theme], kPaper[theme], 8, v);
-    lut[v][2] = mix(kInk[theme], kPaper[theme], 0, v);
-  }
-  bb::ImageData data(bb::PixelFormat::RGBX, width, height);
-  const uchar* src = reinterpret_cast<const uchar*>(gray.constData());
-  for (int y = 0; y < height; ++y) {
-    unsigned char* row = data.pixels() + y * data.bytesPerLine();
-    for (int x = 0; x < width; ++x) {
-      const unsigned char* c = lut[src[y * width + x]];
-      row[4 * x] = c[0];
-      row[4 * x + 1] = c[1];
-      row[4 * x + 2] = c[2];
-      row[4 * x + 3] = 0xFF;
-    }
-  }
-  return QVariant::fromValue(bb::cascades::Image(data));
-}
-
 // Rows of the sample page the preview shows: the top part, at full size.
 int previewHeight(int pageHeight) { return pageHeight / 3; }
 
@@ -261,10 +292,11 @@ QString bookmarkKey(const QString& path) { return "bookmarks/" + path; }
 
 }  // namespace
 
-BookReader::BookReader(QObject* parent)
+BookReader::BookReader(HighlightStore* highlights, QObject* parent)
     : QObject(parent),
       m_book(0),
       m_busy(false),
+      m_loading(false),
       m_spine(0),
       m_page(0),
       m_pageCount(0),
@@ -274,12 +306,24 @@ BookReader::BookReader(QObject* parent)
       m_width(0),
       m_height(0),
       m_engineReady(false),
+      m_aheadWatcher(new QFutureWatcher<Job>(this)),
+      m_aheadFailed(false),
+      m_waitingForAhead(false),
+      m_aheadSpine(-1),
+      m_aheadPage(-1),
+      m_highlights(highlights),
+      m_firstSelected(-1),
+      m_lastSelected(-1),
+      m_selectionStart(0),
+      m_selectionEnd(0),
+      m_webOffset(-1),
       m_watcher(new QFutureWatcher<Job>(this)),
       m_metadataWatcher(new QFutureWatcher<QVariantList>(this)),
       m_searchCancel(0),
       m_searchGeneration(0),
       m_searching(false),
       m_dictionariesScanned(false),
+      m_lookingUp(false),
       m_dictionaryWatcher(new QFutureWatcher<QVariantMap>(this)),
       m_previewWatcher(new QFutureWatcher<QByteArray>(this)),
       m_previewWanted(false),
@@ -312,7 +356,12 @@ BookReader::BookReader(QObject* parent)
   m_webMode = false;
   m_webStart = 0.0;
   scanFonts();
+  m_slowTimer.setSingleShot(true);
+  m_slowTimer.setInterval(kSlowMs);
+  connect(&m_slowTimer, SIGNAL(timeout()), this, SLOT(onSlowTimer()));
+  connect(m_highlights, SIGNAL(changed()), this, SLOT(onHighlightsChanged()));
   connect(m_watcher, SIGNAL(finished()), this, SLOT(onJobFinished()));
+  connect(m_aheadWatcher, SIGNAL(finished()), this, SLOT(onAheadFinished()));
   connect(m_metadataWatcher, SIGNAL(finished()), this, SLOT(onMetadataFinished()));
   connect(m_dictionaryWatcher, SIGNAL(finished()), this, SLOT(onDefinitionFinished()));
   connect(m_previewWatcher, SIGNAL(finished()), this, SLOT(onPreviewFinished()));
@@ -487,14 +536,21 @@ QString BookReader::progressLabel() const {
   return tr("%1% of book · about %2 h %3 min left").arg(percent).arg(minutes / 60).arg(minutes % 60);
 }
 
-QString BookReader::paperColor() const { return colorName(kPaper[m_style.theme]); }
-QString BookReader::inkColor() const { return colorName(kInk[m_style.theme]); }
+QString BookReader::paperColor() const { return colorName(paperColorFor(m_style.theme)); }
+QString BookReader::inkColor() const { return colorName(inkColorFor(m_style.theme)); }
 
 float BookReader::pageFraction() const {
   return m_pageCount > 0 ? static_cast<float>(m_page) / static_cast<float>(m_pageCount) : 0.0f;
 }
 
 void BookReader::open(const QString& path) {
+  QSettings settings;
+  const QVariant fraction = settings.value("progress/" + path + "/fraction");
+  openAt(path, settings.value("progress/" + path + "/spine", 0).toInt(),
+         settings.value("progress/" + path + "/page", 0).toInt(), fraction.isValid() ? fraction.toFloat() : -1.0f, -1);
+}
+
+void BookReader::openAt(const QString& path, int spine, int page, float fraction, int offset) {
   if (m_busy || path.isEmpty()) return;
   close();
   if (!m_engineReady && !initEngine()) {
@@ -520,9 +576,8 @@ void BookReader::open(const QString& path) {
   m_tocIndex = -1;
   m_progress = 0.0;
   emit bookChanged();
-  QSettings settings;
-  const int spine = settings.value("progress/" + path + "/spine", 0).toInt();
-  const QVariant fraction = settings.value("progress/" + path + "/fraction");
+  m_webStart = fraction >= 0.0f ? fraction : 0.0;
+  m_webOffset = offset;
   setStatus(tr("Opening…"), true);
   // Plain-text books open through an EPUB made from them (see renderJob).
   const bool txt = path.endsWith(QLatin1String(".txt"), Qt::CaseInsensitive);
@@ -530,15 +585,7 @@ void BookReader::open(const QString& path) {
   const QString openPath = txt ? QDir::currentPath() + "/data/txt/" + hash + ".epub" : path;
   const QString webDir = QDir::currentPath() + "/data/web/" + QString::number(qHash(path), 16) + "-" +
                          QString::number(QFileInfo(path).size());
-  Request req = {0,
-                 openPath,
-                 webDir,
-                 spine,
-                 settings.value("progress/" + path + "/page", 0).toInt(),
-                 fraction.isValid() ? fraction.toFloat() : -1.0f,
-                 m_width,
-                 m_height,
-                 txt ? path : QString()};
+  Request req = {0, openPath, webDir, spine, page, fraction, offset, m_width, m_height, txt ? path : QString()};
   m_watcher->setFuture(QtConcurrent::run(renderJob, req));
 }
 
@@ -558,8 +605,23 @@ void BookReader::loadBookInfo() {
     entry["index"] = i;
     m_toc << entry;
   }
+  m_spineToc.clear();
+  for (int i = 0; i < m_spineCount; ++i) m_spineToc << vaachak_book_toc_index_for_spine(m_book, i);
   QSettings settings;
   settings.setValue("meta/" + m_path + "/size", static_cast<double>(vaachak_book_size(m_book)));
+}
+
+// The page after (1) or before (-1) the one on screen; page -1 is a
+// chapter's last. False at either end of the book.
+bool BookReader::neighbour(int direction, int* spine, int* page) const {
+  *spine = m_spine;
+  *page = m_page + direction;
+  if (*page >= 0 && *page < m_pageCount) return true;
+  do {
+    *spine += direction;
+  } while (m_emptySpines.contains(*spine));
+  *page = direction > 0 ? 0 : -1;
+  return *spine >= 0 && *spine < m_spineCount;
 }
 
 void BookReader::next() {
@@ -568,11 +630,9 @@ void BookReader::next() {
     emit webTurn(1);
     return;
   }
-  if (m_page + 1 < m_pageCount) {
-    requestPage(m_spine, m_page + 1, -1.0f);
-  } else if (m_spine + 1 < m_spineCount) {
-    requestPage(m_spine + 1, 0, -1.0f);
-  }
+  int spine;
+  int page;
+  if (neighbour(1, &spine, &page)) requestPage(spine, page, -1.0f);
 }
 
 void BookReader::previous() {
@@ -581,17 +641,21 @@ void BookReader::previous() {
     emit webTurn(-1);
     return;
   }
-  if (m_page > 0) {
-    requestPage(m_spine, m_page - 1, -1.0f);
-  } else if (m_spine > 0) {
-    requestPage(m_spine - 1, -1, -1.0f);
-  }
+  int spine;
+  int page;
+  if (neighbour(-1, &spine, &page)) requestPage(spine, page, -1.0f);
 }
 
 void BookReader::close() {
   cancelSearch();
   m_searchFuture.waitForFinished();
+  clearSelection();
+  // A page being drawn ahead is no longer wanted; its result is dropped.
+  m_aheadSpine = -1;
+  if (m_waitingForAhead) setStatus(QString(), false);
+  m_waitingForAhead = false;
   m_watcher->waitForFinished();
+  m_aheadWatcher->waitForFinished();
   m_dictionaryWatcher->waitForFinished();
   if (m_book) {
     saveProgress();
@@ -601,6 +665,9 @@ void BookReader::close() {
   }
   m_image = QVariant();
   m_pageCount = 0;
+  m_pages.clear();
+  m_current = PageData();
+  m_emptySpines.clear();
   m_webMode = false;
   m_webUrl.clear();
 }
@@ -622,14 +689,119 @@ void BookReader::goToProgress(double progress) {
   requestPage(spine, 0, fraction);
 }
 
-void BookReader::requestPage(int spine, int page, float fraction) {
-  setStatus(tr("Laying out…"), true);
+int BookReader::cachedPage(int spine, int page) const {
+  for (int i = 0; i < m_pages.size(); ++i) {
+    const PageData& p = m_pages.at(i);
+    if (p.spine == spine && p.page == (page < 0 ? p.pageCount - 1 : page)) return i;
+  }
+  return -1;
+}
+
+void BookReader::requestPage(int spine, int page, float fraction, int offset) {
+  clearSelection();
   if (m_webMode) {
+    m_webOffset = offset;
     setWebChapter(spine, fraction >= 0.0f ? fraction : (page < 0 ? -1.0 : 0.0));
     return;
   }
-  Request req = {m_book, QString(), QString(), spine, page, fraction, m_width, m_height, QString()};
+  if (fraction < 0.0f && offset < 0) {
+    const int cached = cachedPage(spine, page);
+    if (cached >= 0) {
+      showPage(m_pages.at(cached));
+      return;
+    }
+    if (m_aheadWatcher->isRunning() && m_aheadSpine == spine && m_aheadPage == page) {
+      m_waitingForAhead = true;
+      setStatus(QString(), true);
+      return;
+    }
+  }
+  setStatus(QString(), true);
+  Request req = {m_book, QString(), QString(), spine, page, fraction, offset, m_width, m_height, QString()};
   m_watcher->setFuture(QtConcurrent::run(renderJob, req));
+}
+
+// Draws the next page, then the previous one, while this one is being read,
+// so turning the page only has to show it.
+void BookReader::prepareNeighbours() {
+  if (!m_book || m_webMode || m_busy || m_aheadFailed || m_aheadWatcher->isRunning()) return;
+  for (int direction = 1; direction >= -1; direction -= 2) {
+    int spine;
+    int page;
+    if (!neighbour(direction, &spine, &page) || cachedPage(spine, page) >= 0) continue;
+    m_aheadSpine = spine;
+    m_aheadPage = page;
+    Request req = {m_book, QString(), QString(), spine, page, -1.0f, -1, m_width, m_height, QString()};
+    m_aheadWatcher->setFuture(QtConcurrent::run(renderJob, req));
+    return;
+  }
+}
+
+void BookReader::onAheadFinished() {
+  // -1: the book was closed or its layout changed meanwhile.
+  if (m_aheadSpine < 0 || !m_book) return;
+  const Job job = m_aheadWatcher->result();
+  const bool wanted = m_waitingForAhead;
+  const int spine = m_aheadSpine;
+  const int page = m_aheadPage;
+  m_waitingForAhead = false;
+  m_aheadSpine = -1;
+  if (job.rc >= 0 && job.data.pageCount > 0) {
+    if (wanted) {
+      showPage(job.data);
+      return;
+    }
+    m_pages << job.data;
+  } else if (job.rc >= 0) {
+    m_emptySpines << job.data.spine;
+  } else {
+    m_aheadFailed = true;
+  }
+  if (wanted) {
+    // Empty or broken: the ordinary way skips the one and explains the other.
+    m_busy = false;
+    requestPage(spine, page, -1.0f);
+    return;
+  }
+  prepareNeighbours();
+}
+
+void BookReader::showPage(const PageData& shown) {
+  const PageData data = shown;  // may be an entry of m_pages, which changes below
+  const int cached = cachedPage(data.spine, data.page);
+  if (cached >= 0) m_pages.removeAt(cached);
+  m_pages << data;
+  while (m_pages.size() > kMaxPages) m_pages.removeFirst();
+  m_current = data;
+  m_spine = data.spine;
+  m_page = data.page;
+  m_pageCount = data.pageCount;
+  m_progress = data.progress;
+  m_aheadFailed = false;
+  // The contents entry only changes with the chapter, and the engine may be
+  // busy drawing ahead.
+  m_tocIndex = m_spineToc.value(m_spine, -1);
+  compose();
+  setStatus(QString(), false);
+  emit pageChanged();
+  emit bookmarksChanged();
+  saveProgress();
+  emit positionChanged(m_path, m_progress);
+  prepareNeighbours();
+}
+
+void BookReader::compose() {
+  QList<PageMark> marks;
+  const QVariantList highlights = m_highlights->forBook(m_path);
+  for (int i = 0; i < highlights.size(); ++i) {
+    const QVariantMap h = highlights.at(i).toMap();
+    if (h.value("spine").toInt() != m_current.spine) continue;
+    PageMark mark;
+    mark.lines = linesFor(m_current.words, h.value("start").toInt(), h.value("end").toInt());
+    mark.note = !h.value("note").toString().isEmpty();
+    if (!mark.lines.isEmpty()) marks << mark;
+  }
+  m_image = composePage(m_current, m_width, m_height, m_style.theme, marks);
 }
 
 void BookReader::onJobFinished() {
@@ -649,49 +821,35 @@ void BookReader::onJobFinished() {
               false);
     return;
   }
+  const PageData& data = job.data;
   if (job.web) {
     m_webMode = true;
     m_webDir = job.webDir;
     emit bookChanged();
-    QSettings settings;
-    const QVariant fraction = settings.value("progress/" + m_path + "/fraction");
-    setWebChapter(job.spine, fraction.isValid() ? fraction.toDouble() : 0.0);
+    setWebChapter(data.spine, m_webStart);
     return;
   }
   if (job.rc < 0) {
-    setStatus(tr("Could not lay out chapter %1 (error %2).").arg(job.spine + 1).arg(job.rc), false);
+    setStatus(tr("Could not lay out chapter %1 (error %2).").arg(data.spine + 1).arg(job.rc), false);
     return;
   }
-  if (job.pageCount == 0) {
+  if (data.pageCount == 0) {
     // Empty chapter (e.g. a cover-only spine item): skip in the direction of travel.
-    const bool backwards = job.spine < m_spine;
-    m_spine = job.spine;
+    m_emptySpines << data.spine;
+    const bool backwards = data.spine < m_spine;
+    m_spine = data.spine;
     m_page = 0;
     m_pageCount = 0;
-    if (backwards && job.spine > 0) {
-      requestPage(job.spine - 1, -1, -1.0f);
-    } else if (job.spine + 1 < m_spineCount) {
-      requestPage(job.spine + 1, 0, -1.0f);
+    if (backwards && data.spine > 0) {
+      requestPage(data.spine - 1, -1, -1.0f);
+    } else if (data.spine + 1 < m_spineCount) {
+      requestPage(data.spine + 1, 0, -1.0f);
     } else {
       setStatus(QString(), false);
     }
     return;
   }
-  m_spine = job.spine;
-  m_page = job.page;
-  m_pageCount = job.pageCount;
-  m_progress = job.progress;
-  {
-    QMutexLocker lock(&engineMutex());
-    m_tocIndex = vaachak_book_toc_index_for_spine(m_book, m_spine);
-  }
-  m_lastGray = job.gray;
-  m_image = toImage(job.gray, m_width, m_height, m_style.theme);
-  setStatus(QString(), false);
-  emit pageChanged();
-  emit bookmarksChanged();
-  saveProgress();
-  emit positionChanged(m_path, m_progress);
+  showPage(data);
 }
 
 void BookReader::setWebChapter(int spine, double start) {
@@ -701,8 +859,8 @@ void BookReader::setWebChapter(int spine, double start) {
   {
     QMutexLocker lock(&engineMutex());
     href = QString::fromUtf8(vaachak_book_spine_href(m_book, spine));
-    m_tocIndex = vaachak_book_toc_index_for_spine(m_book, spine);
   }
+  m_tocIndex = m_spineToc.value(spine, -1);
   m_spine = spine;
   m_page = 0;
   m_pageCount = 0;
@@ -714,6 +872,7 @@ void BookReader::setWebChapter(int spine, double start) {
 
 void BookReader::webPageShown(int page, int pageCount) {
   if (!m_webMode || pageCount <= 0) return;
+  clearSelection();
   m_pageCount = pageCount;
   m_page = page < 0 ? 0 : (page >= pageCount ? pageCount - 1 : page);
   {
@@ -731,6 +890,7 @@ void BookReader::webChangeChapter(int direction) {
   if (!m_webMode) return;
   const int spine = m_spine + (direction < 0 ? -1 : 1);
   if (spine < 0 || spine >= m_spineCount) return;
+  m_webOffset = -1;
   setWebChapter(spine, direction < 0 ? -1.0 : 0.0);
 }
 
@@ -773,6 +933,18 @@ QString BookReader::webStyle() const {
 void BookReader::setStatus(const QString& status, bool busy) {
   m_status = status;
   m_busy = busy;
+  if (busy) {
+    if (!m_loading) m_slowTimer.start();
+  } else {
+    m_slowTimer.stop();
+    m_loading = false;
+  }
+  emit statusChanged();
+}
+
+void BookReader::onSlowTimer() {
+  if (!m_busy) return;
+  m_loading = true;
   emit statusChanged();
 }
 
@@ -964,12 +1136,13 @@ void BookReader::applyStyle(const Style& next) {
 
   if (!needsLayout) {
     // Theme only: recolour the page on screen, no new layout needed.
-    if (!m_lastGray.isEmpty()) {
-      m_image = toImage(m_lastGray, m_width, m_height, m_style.theme);
+    if (!m_current.gray.isEmpty()) {
+      compose();
       emit pageChanged();
+      showSelection(m_selectionLines);
     }
     if (!m_previewGray.isEmpty()) {
-      m_previewImage = toImage(m_previewGray, m_width, previewHeight(m_height), m_style.theme);
+      m_previewImage = previewPicture();
       emit previewChanged();
     }
     return;
@@ -987,6 +1160,12 @@ void BookReader::relayout() {
   initEngine();
   if (!path.isEmpty()) open(path);
   refreshPreview();
+}
+
+QVariant BookReader::previewPicture() const {
+  PageData page;
+  page.gray = m_previewGray;
+  return composePage(page, m_width, previewHeight(m_height), m_style.theme, QList<PageMark>());
 }
 
 void BookReader::startPreview() {
@@ -1024,7 +1203,7 @@ void BookReader::onPreviewFinished() {
   if (gray.isEmpty()) return;
   // The top of the page is enough to judge the type, at its real size.
   m_previewGray = gray;
-  m_previewImage = toImage(m_previewGray, m_width, previewHeight(m_height), m_style.theme);
+  m_previewImage = previewPicture();
   emit previewChanged();
 }
 
@@ -1085,6 +1264,9 @@ QString lastEngineError() {
 QVariantMap BookReader::hitAt(int x, int y) {
   QVariantMap result;
   if (!m_book || m_webMode || m_pageCount <= 0) return result;
+  // Only links need the engine; most taps are on plain text or none.
+  const int touched = wordAt(m_current.words, x, y, 14);
+  if (touched < 0 || !m_current.words.at(touched).link) return result;
   // A tap must not wait behind a long layout; it just misses instead.
   if (!engineMutex().tryLock(150)) return result;
   vaachak_hit hit;
@@ -1227,17 +1409,98 @@ bool BookReader::hasDictionary() const {
 
 namespace {
 
-// StarDict definitions come as plain text, HTML or XDXF; show them as text.
-QString definitionText(const QByteArray& raw) {
-  QString text = QString::fromUtf8(raw);
-  text.replace(QRegExp("<br\\s*/?>", Qt::CaseInsensitive), "\n");
-  text.replace(QRegExp("</(p|div|li|dd|dt|h\\d|tr|blockquote)>", Qt::CaseInsensitive), "\n");
-  text.remove(QRegExp("<[^>]*>"));
-  text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&nbsp;", " ");
-  text.replace("&amp;", "&");
-  text.replace(QRegExp("[ \\t]+"), " ");
-  text.replace(QRegExp("\\n\\s*\\n\\s*\\n+"), "\n\n");
-  return text.trimmed();
+QString decodeEntity(const QString& name) {
+  static const struct {
+    const char* name;
+    ushort code;
+  } kNamed[] = {{"amp", '&'},      {"lt", '<'},       {"gt", '>'},       {"quot", '"'},      {"apos", '\''},
+                {"nbsp", ' '},     {"ndash", 0x2013}, {"mdash", 0x2014}, {"hellip", 0x2026}, {"lsquo", 0x2018},
+                {"rsquo", 0x2019}, {"ldquo", 0x201C}, {"rdquo", 0x201D}, {"bull", 0x2022},   {"middot", 0xB7},
+                {"eacute", 0xE9},  {"egrave", 0xE8},  {"aelig", 0xE6},   {"oelig", 0x153},   {"deg", 0xB0}};
+  for (unsigned i = 0; i < sizeof(kNamed) / sizeof(kNamed[0]); ++i) {
+    if (name == QLatin1String(kNamed[i].name)) return QString(QChar(kNamed[i].code));
+  }
+  if (!name.startsWith('#')) return QString();
+  bool ok = false;
+  const uint code = name.startsWith("#x", Qt::CaseInsensitive) ? name.mid(2).toUInt(&ok, 16) : name.mid(1).toUInt(&ok);
+  return ok && code >= 32 && code <= 0x10FFFF ? QString::fromUcs4(&code, 1) : QString();
+}
+
+// StarDict definitions come as plain text, HTML or XDXF. Cascades labels show
+// nothing at all for HTML they cannot parse, so rebuild it: line breaks, bold
+// and italics are kept and every tag is closed.
+QString definitionHtml(const QByteArray& raw) {
+  const QString in = QString::fromUtf8(raw);
+  QString out;
+  QStringList open;
+  int breaks = 2;  // line breaks just written; none at the start, two at most
+  bool space = false;
+  for (int i = 0; i < in.size() && out.size() < 12000; ++i) {
+    QString text;
+    const QChar c = in.at(i);
+    int lines = 0;
+    if (c == '<') {
+      const int end = in.indexOf('>', i);
+      if (end > i) {
+        const bool closing = in.at(i + 1) == '/';
+        QString name =
+            in.mid(i + (closing ? 2 : 1), end - i - (closing ? 2 : 1)).section(QRegExp("[\\s/]"), 0, 0).toLower();
+        i = end;
+        if (name == "strong") name = "b";
+        if (name == "em") name = "i";
+        if (name == "b" || name == "i") {
+          if (!closing && !open.contains(name)) {
+            if (space && breaks == 0) out += ' ';
+            space = false;
+            out += "<" + name + ">";
+            open << name;
+          } else if (closing && open.contains(name)) {
+            // Close whatever was opened inside it too.
+            QString last;
+            do {
+              last = open.takeLast();
+              out += "</" + last + ">";
+            } while (last != name);
+          }
+        } else if (name == "br" || (closing && QRegExp("p|div|li|dd|dt|h\\d|tr|blockquote|def|ar").exactMatch(name))) {
+          lines = 1;
+        }
+      } else {
+        text = c;
+      }
+    } else if (c == '&') {
+      const int end = in.indexOf(';', i);
+      if (end > i && end - i <= 10) text = decodeEntity(in.mid(i + 1, end - i - 1));
+      if (text.isEmpty()) {
+        text = c;
+      } else {
+        i = end;
+      }
+    } else if (c == '\n') {
+      lines = 1;
+    } else if (c.isSpace()) {
+      space = true;
+    } else if (c.isPrint() || c.isHighSurrogate() || c.isLowSurrogate()) {
+      text = c;
+    }
+    if (lines > 0) {
+      space = false;
+      if (breaks < 2) {
+        out += "<br/>";
+        ++breaks;
+      }
+    } else if (text == " ") {
+      space = true;
+    } else if (!text.isEmpty()) {
+      if (space && breaks == 0) out += ' ';
+      space = false;
+      breaks = 0;
+      out += Qt::escape(text);
+    }
+  }
+  while (!open.isEmpty()) out += "</" + open.takeLast() + ">";
+  while (out.endsWith("<br/>")) out.chop(5);
+  return "<html>" + out + "</html>";
 }
 
 QVariantMap dictionaryJob(const QString& word, const QStringList& dictionaries) {
@@ -1264,7 +1527,7 @@ QVariantMap dictionaryJob(const QString& word, const QStringList& dictionaries) 
     }
     result["found"] = true;
     result["headword"] = QString::fromUtf8(headword);
-    result["definition"] = definitionText(QByteArray(definition.constData(), n));
+    result["definition"] = definitionHtml(QByteArray(definition.constData(), n));
     result["dictionary"] = name[0] ? QString::fromUtf8(name) : QFileInfo(dictionaries.at(i)).completeBaseName();
     break;
   }
@@ -1283,7 +1546,214 @@ void BookReader::lookUp(const QString& word) {
     emit definitionReady(result);
     return;
   }
+  m_lookingUp = true;
+  emit lookingUpChanged();
   m_dictionaryWatcher->setFuture(QtConcurrent::run(dictionaryJob, word.trimmed(), m_dictionaries));
 }
 
-void BookReader::onDefinitionFinished() { emit definitionReady(m_dictionaryWatcher->result()); }
+void BookReader::onDefinitionFinished() {
+  m_lookingUp = false;
+  emit lookingUpChanged();
+  emit definitionReady(m_dictionaryWatcher->result());
+}
+
+// --- Selecting text and highlights -------------------------------------------
+
+void BookReader::setSelectionLayer(QObject* layer) { m_layer.attach(qobject_cast<bb::cascades::Container*>(layer)); }
+
+void BookReader::showSelection(const QList<QRect>& lines) {
+  m_selectionLines = lines;
+  m_layer.show(lines, m_style.theme == 2);
+}
+
+bool BookReader::selectionLow() const {
+  if (m_selectionLines.isEmpty()) return false;
+  const int top = m_selectionLines.first().y();
+  const int bottom = m_selectionLines.last().y() + m_selectionLines.last().height();
+  return top + bottom > m_height;
+}
+
+void BookReader::selectWords(int first, int last) {
+  const QVector<PageWord>& words = m_current.words;
+  // Never half of a word that is split over two lines.
+  while (first > 0 && words.at(first - 1).joinsNext) --first;
+  while (last + 1 < words.size() && words.at(last).joinsNext) ++last;
+  if (hasSelection() && first == m_firstSelected && last == m_lastSelected) return;
+  m_firstSelected = first;
+  m_lastSelected = last;
+  m_selectionStart = words.at(first).offset;
+  m_selectionEnd = words.at(last).offset + words.at(last).length;
+  m_selectedText = textOf(words, first, last);
+  m_selectedWord = m_selectedText.contains(' ') ? QString() : bareWord(m_selectedText);
+  showSelection(linesFor(words, m_selectionStart, m_selectionEnd));
+  emit selectionChanged();
+}
+
+bool BookReader::selectWordAt(int x, int y) {
+  if (!m_book || m_webMode || m_busy) return false;
+  const int word = wordAt(m_current.words, x, y, 24);
+  if (word < 0) return false;
+  selectWords(word, word);
+  return true;
+}
+
+int BookReader::handleAt(int x, int y) const {
+  if (m_selectionLines.isEmpty()) return 0;
+  const QRect& first = m_selectionLines.first();
+  const QRect& last = m_selectionLines.last();
+  const int reach = 20;  // fingers are wider than handles
+  const QRect start(first.x() - kHandleSize, first.y() + first.height(), kHandleSize, kHandleSize);
+  const QRect end(last.x() + last.width(), last.y() + last.height(), kHandleSize, kHandleSize);
+  if (end.adjusted(-reach, -reach, reach, reach).contains(x, y)) return 1;
+  if (start.adjusted(-reach, -reach, reach, reach).contains(x, y)) return -1;
+  return 0;
+}
+
+int BookReader::dragSelection(int end, int x, int y) {
+  if (!hasSelection() || m_webMode || m_firstSelected < 0) return end;
+  const int word = wordAt(m_current.words, x, y, -1);
+  if (word < 0) return end;
+  const int fixed = end < 0 ? m_lastSelected : m_firstSelected;
+  selectWords(qMin(fixed, word), qMax(fixed, word));
+  return word < fixed ? -1 : (word > fixed ? 1 : end);
+}
+
+void BookReader::clearSelection() {
+  m_firstSelected = -1;
+  m_lastSelected = -1;
+  if (!hasSelection()) return;
+  m_selectedText.clear();
+  m_selectedWord.clear();
+  showSelection(QList<QRect>());
+  emit selectionChanged();
+}
+
+void BookReader::setWebSelection(const QVariantMap& selection) {
+  if (!m_webMode) return;
+  const QString text = selection.value("text").toString().simplified();
+  if (text.isEmpty()) {
+    clearSelection();
+    return;
+  }
+  m_selectedText = text;
+  m_selectedWord = text.contains(' ') ? QString() : bareWord(text);
+  m_selectionStart = selection.value("start").toInt();
+  m_selectionEnd = selection.value("end").toInt();
+  QList<QRect> lines;
+  const QVariantList rects = selection.value("rects").toList();
+  for (int i = 0; i < rects.size(); ++i) {
+    const QVariantList r = rects.at(i).toList();
+    if (r.size() == 4) lines << QRect(r.at(0).toInt(), r.at(1).toInt(), r.at(2).toInt(), r.at(3).toInt());
+  }
+  showSelection(lines);
+  emit selectionChanged();
+}
+
+void BookReader::copySelection() {
+  if (!hasSelection()) return;
+  bb::system::Clipboard clipboard;
+  clipboard.clear();
+  clipboard.insert("text/plain", m_selectedText.toUtf8());
+}
+
+QVariantMap BookReader::highlightHere() const {
+  QVariantMap h;
+  h["path"] = m_path;
+  h["title"] = m_title;
+  h["author"] = m_author;
+  h["chapter"] = chapterTitle();
+  h["percent"] = static_cast<int>(m_progress * 100.0 + 0.5);
+  h["spine"] = m_spine;
+  h["fraction"] = static_cast<double>(pageFraction());
+  return h;
+}
+
+QString BookReader::highlightSelection(const QString& tag, const QString& note) {
+  if (!m_book || !hasSelection()) return QString();
+  QVariantMap h = highlightHere();
+  h["text"] = m_selectedText;
+  h["start"] = m_selectionStart;
+  h["end"] = m_selectionEnd;
+  h["tag"] = tag;
+  h["note"] = note.trimmed();
+  clearSelection();
+  return m_highlights->add(h);
+}
+
+void BookReader::saveRecap(const QString& text) {
+  if (!m_book || text.trimmed().isEmpty()) return;
+  QVariantMap h = highlightHere();
+  h["text"] = text.trimmed();
+  const int start = m_current.words.isEmpty() ? 0 : m_current.words.first().offset;
+  h["start"] = start;
+  h["end"] = start;  // a place, not a stretch of text
+  h["tag"] = QString("Recap");
+  h["note"] = QString();
+  m_highlights->add(h);
+}
+
+QString BookReader::highlightAt(int x, int y) const {
+  if (!m_book || m_webMode) return QString();
+  const int word = wordAt(m_current.words, x, y, 4);
+  if (word < 0) return QString();
+  const int offset = m_current.words.at(word).offset;
+  const QVariantList highlights = m_highlights->forBook(m_path);
+  for (int i = highlights.size() - 1; i >= 0; --i) {
+    const QVariantMap h = highlights.at(i).toMap();
+    if (h.value("spine").toInt() == m_spine && offset >= h.value("start").toInt() && offset < h.value("end").toInt()) {
+      return h.value("id").toString();
+    }
+  }
+  return QString();
+}
+
+bool BookReader::goToHighlight(const QString& id) {
+  const QVariantMap h = m_highlights->get(id);
+  const QString path = h.value("path").toString();
+  if (path.isEmpty() || !QFile::exists(path)) return false;
+  const int spine = h.value("spine").toInt();
+  const float fraction = h.value("fraction").toFloat();
+  const int start = h.value("start").toInt();
+  if (m_book && path == m_path) {
+    if (!m_busy) requestPage(spine, 0, fraction, start);
+  } else {
+    openAt(path, spine, 0, fraction, start);
+  }
+  return true;
+}
+
+QString BookReader::pageText() const { return textOf(m_current.words, 0, m_current.words.size() - 1); }
+
+void BookReader::onHighlightsChanged() {
+  if (!m_book) return;
+  if (!m_webMode && !m_current.gray.isEmpty()) {
+    compose();
+    emit pageChanged();
+  }
+  emit highlightsChanged();
+}
+
+QString BookReader::webScript() const {
+  QFile file(QDir::currentPath() + "/app/native/assets/web/select.js");
+  if (!file.open(QIODevice::ReadOnly)) {
+    std::fprintf(stderr, "[ERR] [APP] web/select.js is missing\n");
+    return QString();
+  }
+  return QString::fromUtf8(file.readAll());
+}
+
+// A JSON array of {id, start, end, note} for the web chapter on screen.
+QString BookReader::webMarks() const {
+  QStringList marks;
+  const QVariantList highlights = m_highlights->forBook(m_path);
+  for (int i = 0; i < highlights.size(); ++i) {
+    const QVariantMap h = highlights.at(i).toMap();
+    if (h.value("spine").toInt() != m_spine) continue;
+    marks << QString("{\"id\":\"%1\",\"start\":%2,\"end\":%3,\"note\":%4}")
+                 .arg(h.value("id").toString())
+                 .arg(h.value("start").toInt())
+                 .arg(h.value("end").toInt())
+                 .arg(h.value("note").toString().isEmpty() ? 0 : 1);
+  }
+  return "[" + marks.join(",") + "]";
+}

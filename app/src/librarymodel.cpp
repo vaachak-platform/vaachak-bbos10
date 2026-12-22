@@ -8,6 +8,9 @@
 #include <QSettings>
 #include <QtAlgorithms>
 
+#include "comicbook.hpp"
+#include "covers.hpp"
+
 namespace {
 // Shared media folders on BB10: device storage, then the microSD card.
 const char* const kRoots[] = {"/accounts/1000/shared/books", "/accounts/1000/shared/documents",
@@ -73,6 +76,18 @@ bool byProgress(const QVariant& a, const QVariant& b) {
   if (px != py) return px > py;
   return byTitle(a, b);
 }
+
+// Comics: being read first, most recent first, then by title so that issue
+// 2 comes before issue 10.
+bool byComicOrder(const QVariant& a, const QVariant& b) {
+  const QVariantMap x = a.toMap();
+  const QVariantMap y = b.toMap();
+  const bool rx = x.value("lastOpened").toLongLong() > 0 && !x.value("finished").toBool();
+  const bool ry = y.value("lastOpened").toLongLong() > 0 && !y.value("finished").toBool();
+  if (rx != ry) return rx;
+  if (rx) return x.value("lastOpened").toLongLong() > y.value("lastOpened").toLongLong();
+  return naturalLess(x.value("title").toString(), y.value("title").toString());
+}
 }  // namespace
 
 LibraryModel::LibraryModel(QObject* parent) : QObject(parent), m_view("recent"), m_sortMode("progress") {
@@ -94,7 +109,7 @@ QStringList LibraryModel::folders() const {
 
 void LibraryModel::rescan() {
   m_books = scan(QStringList() << "*.epub" << "*.EPUB" << "*.txt");
-  m_comics = scan(QStringList() << "*.cbz" << "*.xtc");
+  m_comics = scan(QStringList() << "*.cbz" << "*.CBZ");
   m_audiobooks = scan(QStringList() << "*.mp3" << "*.m4b" << "*.m4a");
   QSettings settings;
   QStringList unknown;
@@ -106,6 +121,7 @@ void LibraryModel::rescan() {
   }
   emit changed();
   if (!unknown.isEmpty()) emit metadataWanted(unknown);
+  emit coversWanted(m_books + m_comics);
 }
 
 QVariantMap LibraryModel::itemFor(const QString& path) const {
@@ -113,7 +129,9 @@ QVariantMap LibraryModel::itemFor(const QString& path) const {
   QVariantMap m;
   m["path"] = path;
   QString title = settings.value(metaKey(path, "title")).toString();
-  if (title.isEmpty()) title = titleFromFileName(path);
+  if (title.isEmpty()) {
+    title = path.endsWith(QLatin1String(".cbz"), Qt::CaseInsensitive) ? comicTitle(path) : titleFromFileName(path);
+  }
   m["title"] = title;
   m["author"] = settings.value(metaKey(path, "author")).toString();
   const double progress = settings.value(progressKey(path, "book"), 0.0).toDouble();
@@ -130,6 +148,7 @@ QVariantMap LibraryModel::itemFor(const QString& path) const {
   } else {
     m["status"] = tr("%1%").arg(static_cast<int>(progress * 100.0 + 0.5));
   }
+  m["cover"] = CoverStore::urlFor(path);
   m["color"] = QLatin1String(kCoverColors[qHash(path) % (sizeof(kCoverColors) / sizeof(kCoverColors[0]))]);
   return m;
 }
@@ -155,6 +174,17 @@ QVariantList LibraryModel::items() const {
   } else {
     qStableSort(out.begin(), out.end(), byTitle);
   }
+  return out;
+}
+
+QVariantList LibraryModel::comicShelf(const QString& query) const {
+  QVariantList out;
+  const QString needle = query.trimmed();
+  for (int i = 0; i < m_comics.size(); ++i) {
+    const QVariantMap m = itemFor(m_comics.at(i));
+    if (needle.isEmpty() || m.value("title").toString().contains(needle, Qt::CaseInsensitive)) out << m;
+  }
+  qStableSort(out.begin(), out.end(), byComicOrder);
   return out;
 }
 
@@ -203,12 +233,15 @@ void LibraryModel::setFinished(const QString& path, bool finished) {
 }
 
 bool LibraryModel::removeBook(const QString& path) {
-  if (!m_books.contains(path) || !QFile::remove(path)) return false;
+  if ((!m_books.contains(path) && !m_comics.contains(path)) || !QFile::remove(path)) return false;
+  CoverStore::remove(path);
   QSettings settings;
   settings.remove("meta/" + path);
   settings.remove("progress/" + path);
   settings.remove("bookmarks/" + path);
+  settings.remove("comics/rtl/" + path);
   m_books.removeAll(path);
+  m_comics.removeAll(path);
   emit changed();
   return true;
 }
@@ -241,4 +274,17 @@ void LibraryModel::onPositionChanged(const QString& path, double progress) {
   Q_UNUSED(progress);  // the reader already saved it under progress/<path>/book
   Q_UNUSED(path);
   emit changed();
+}
+
+void LibraryModel::onComicFinished(const QString& path, bool finished) {
+  QSettings settings;
+  if (settings.value(metaKey(path, "finished"), false).toBool() != finished) {
+    settings.setValue(metaKey(path, "finished"), finished);
+  }
+}
+
+void LibraryModel::onCoverReady(const QString& path, const QString& url) {
+  emit coverChanged(path, url);
+  // The Continue card and the Active Frame show it too.
+  if (continueBook().value("path").toString() == path) emit changed();
 }

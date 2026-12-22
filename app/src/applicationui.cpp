@@ -12,9 +12,13 @@
 #include <bb/system/SystemToast>
 #include <bb/system/SystemUiResult>
 
+#include "assistant.hpp"
 #include "audiobooks.hpp"
 #include "bookreader.hpp"
 #include "catalog.hpp"
+#include "comicreader.hpp"
+#include "covers.hpp"
+#include "highlights.hpp"
 #include "librarymodel.hpp"
 
 using namespace bb::cascades;
@@ -22,7 +26,11 @@ using namespace bb::cascades;
 ApplicationUI::ApplicationUI(Application* app)
     : QObject(app),
       m_library(new LibraryModel(this)),
-      m_reader(new BookReader(this)),
+      m_covers(new CoverStore(this)),
+      m_highlights(new HighlightStore(this)),
+      m_reader(new BookReader(m_highlights, this)),
+      m_comic(new ComicReader(this)),
+      m_assistant(new Assistant(this)),
       m_catalog(new Catalog(this)),
       m_audio(new AudioLibrary(this)),
       m_player(new AudioPlayer(m_audio, this)) {
@@ -39,6 +47,7 @@ ApplicationUI::ApplicationUI(Application* app)
   const int width = qMin(size.width(), size.height());
   const int height = qMax(size.width(), size.height());
   m_reader->start(width, height);
+  m_comic->start(width, height);
 
   connect(m_reader, SIGNAL(bookOpened(QString, QString, QString)), m_library,
           SLOT(onBookOpened(QString, QString, QString)));
@@ -46,6 +55,12 @@ ApplicationUI::ApplicationUI(Application* app)
   connect(m_reader, SIGNAL(metadataRead(QString, QString, QString)), m_library,
           SLOT(onMetadataRead(QString, QString, QString)));
   connect(m_library, SIGNAL(metadataWanted(QStringList)), m_reader, SLOT(readMetadata(QStringList)));
+  connect(m_library, SIGNAL(coversWanted(QStringList)), m_covers, SLOT(want(QStringList)));
+  connect(m_covers, SIGNAL(coverReady(QString, QString)), m_library, SLOT(onCoverReady(QString, QString)));
+  connect(m_comic, SIGNAL(comicOpened(QString, QString, QString)), m_library,
+          SLOT(onBookOpened(QString, QString, QString)));
+  connect(m_comic, SIGNAL(finished(QString, bool)), m_library, SLOT(onComicFinished(QString, bool)));
+  connect(m_comic, SIGNAL(positionChanged(QString, double)), m_library, SLOT(onPositionChanged(QString, double)));
   // A finished download shows up in Books straight away.
   connect(m_catalog, SIGNAL(downloadFinished(bool, QString, QString, QString)), m_library, SLOT(rescan()));
   // Audiobooks are looked for again whenever the books are.
@@ -55,6 +70,9 @@ ApplicationUI::ApplicationUI(Application* app)
   qml->setContextProperty("library", m_library);
   qml->setContextProperty("reader", m_reader);
   qml->setContextProperty("catalog", m_catalog);
+  qml->setContextProperty("highlights", m_highlights);
+  qml->setContextProperty("comic", m_comic);
+  qml->setContextProperty("assistant", m_assistant);
   qml->setContextProperty("audio", m_audio);
   qml->setContextProperty("player", m_player);
   // QmlDocument::setContextProperty only takes QObjects; plain values go

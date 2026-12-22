@@ -4,7 +4,9 @@ import bb.system 1.0
 // Full-screen page. Tap the left 30% to go back a page, the right 30% to go
 // forward, the middle to show or hide the controls. Swipes and the keyboard
 // (Space/N/P, T for contents, B for bookmark, S for search) also work. Tap a
-// note marker to read the note; touch and hold a word to look it up.
+// note marker to read the note, or a highlight to see yours. Touch and hold a
+// word to select it and look it up; keep the finger down, or drag a handle,
+// to select more.
 Page {
     id: readerPage
     property bool chrome: false
@@ -12,17 +14,36 @@ Page {
     property bool dragging: false
     property int webPage: 0
     property int webPages: 0
-    property bool longPressed: false
+    // The end of the selection being dragged (-1 first, 1 last, 0 none), and
+    // how far above the finger the text is while a handle is held.
+    property int dragEnd: 0
+    property int dragLift: 0
+    property bool recapWanted: false
     property int noteSpine: -1
 
     function pageTouch(event) {
         if (event.isDown()) {
             readerPage.touchDownX = event.windowX;
-            readerPage.longPressed = false;
+            readerPage.dragEnd = reader.handleAt(event.localX, event.localY);
+            readerPage.dragLift = 48;
+        } else if (event.isMove()) {
+            if (readerPage.dragEnd != 0) {
+                readerPage.dragTo(event.localX, event.localY - readerPage.dragLift);
+            }
+        } else if (event.isCancel()) {
+            if (readerPage.dragEnd != 0) {
+                readerPage.dragEnd = 0;
+                selectionCard.update();
+            }
         } else if (event.isUp()) {
-            if (readerPage.longPressed) {
-                // The finger lifting after a word lookup is not a page tap.
-                readerPage.longPressed = false;
+            if (readerPage.dragEnd != 0) {
+                // The finger lifting after selecting is not a page tap.
+                readerPage.dragEnd = 0;
+                selectionCard.update();
+                return;
+            }
+            if (reader.hasSelection) {
+                reader.clearSelection();
                 return;
             }
             var dx = event.windowX - readerPage.touchDownX;
@@ -38,10 +59,49 @@ Page {
                 reader.previous();
             } else if (event.windowX > displayWidth * 0.7) {
                 reader.next();
+            } else if (reader.webMode) {
+                // Answers with {tapped}, see webMessage().
+                readerPage.runWeb("tap(" + event.localX + "," + event.localY + ")");
             } else {
-                readerPage.chrome = true;
+                readerPage.middleTapped(reader.highlightAt(event.localX, event.localY));
             }
         }
+    }
+
+    // A tap in the middle: a highlight opens, anything else shows the controls.
+    function middleTapped(highlight) {
+        if (highlight != "") {
+            noteSheet.edit(highlight);
+        } else {
+            readerPage.chrome = true;
+        }
+    }
+
+    function runWeb(call) {
+        webView.evaluateJavaScript("window.vaachakText&&window.vaachakText." + call + ";");
+    }
+
+    function dragTo(x, y) {
+        if (reader.webMode) {
+            readerPage.runWeb("drag(" + readerPage.dragEnd + "," + x + "," + y + ")");
+        } else {
+            readerPage.dragEnd = reader.dragSelection(readerPage.dragEnd, x, y);
+        }
+    }
+
+    function selectAt(x, y) {
+        if (readerPage.chrome) {
+            return;
+        }
+        if (reader.webMode) {
+            // Answers with {selection}, see webMessage().
+            readerPage.runWeb("selectAt(" + x + "," + y + ")");
+        } else if (!reader.selectWordAt(x, y)) {
+            return;
+        }
+        // Until the finger lifts, moving it selects more.
+        readerPage.dragLift = 0;
+        readerPage.dragEnd = 1;
     }
 
     // A tap on a note marker shows the note; a link without note text (or
@@ -62,42 +122,64 @@ Page {
         return true;
     }
 
-    function lookUpAt(x, y) {
-        if (reader.webMode || readerPage.chrome) {
-            return;
+    function saveHighlight() {
+        var tag = noteSheet.lastTag;
+        if (reader.highlightSelection(tag, "") != "") {
+            readerToast.body = qsTr("Highlighted (%1)").arg(tag);
+            readerToast.show();
         }
-        var hit = reader.hitAt(x, y);
-        if (hit.word == undefined || hit.word == "") {
-            return;
-        }
-        readerPage.longPressed = true;
-        reader.lookUp(hit.word);
     }
 
-    function showDefinition(result) {
-        if (result.noDictionary) {
-            dictionaryToast.body = qsTr("To look up words, copy StarDict dictionaries (.ifo, .idx and .dict files) into Documents/Dictionaries.");
-            dictionaryToast.show();
-        } else if (!result.found) {
-            dictionaryToast.body = qsTr("\"%1\" is not in your dictionaries.").arg(result.word);
-            dictionaryToast.show();
+    function askRecap() {
+        readerPage.chrome = false;
+        if (reader.webMode) {
+            readerPage.recapWanted = true;
+            readerPage.runWeb("readPage()");
         } else {
-            definitionDialog.title = result.headword;
-            var text = result.definition;
-            if (text.length > 3000) {
-                text = text.substring(0, 3000) + "…";
+            askSheet.recap(reader.pageText());
+        }
+    }
+
+    function saveFailed() {
+        readerToast.body = qsTr("Your highlights could not be saved. Check that the phone has free storage.");
+        readerToast.show();
+    }
+
+    // Messages from the web page: where it is, and web/select.js's answers.
+    function webMessage(message) {
+        if (message.pages != undefined) {
+            readerPage.webPage = message.page;
+            readerPage.webPages = message.pages;
+            reader.webPageShown(message.page, message.pages);
+        } else if (message.selection != undefined) {
+            reader.setWebSelection(message.selection);
+            if (readerPage.dragEnd != 0) {
+                readerPage.dragEnd = message.end;
+            } else {
+                // The finger lifted before the answer came.
+                selectionCard.update();
             }
-            definitionDialog.body = text + "\n\n" + result.dictionary;
-            definitionDialog.show();
+        } else if (message.tapped != undefined) {
+            readerPage.middleTapped(message.tapped);
+        } else if (message.pageText != undefined && readerPage.recapWanted) {
+            readerPage.recapWanted = false;
+            askSheet.recap(message.pageText);
+        }
+    }
+
+    function drawWebMarks() {
+        if (reader.webMode && readerPage.webPages > 0) {
+            readerPage.runWeb("setMarks(" + reader.webMarks + ")");
         }
     }
 
     // Lays the loaded chapter out in columns with the reader's font, size,
     // margins and theme, then shows the page at start (a fraction of the
-    // chapter, or -1 for its last page). The page reports back through
+    // chapter, or -1 for its last page), or the page with the character at
+    // offset when that is not -1. The page reports back through
     // navigator.cascades.postMessage.
-    function layoutWebPage(start) {
-        var script = "(function(){" +
+    function layoutWebPage(start, offset) {
+        var script = reader.webScript + "\n(function(){" +
             "var o=" + reader.webStyle + ";" +
             "var d=window.devicePixelRatio||1,W=window.innerWidth,H=window.innerHeight,m=Math.round(o.marginPx/d);" +
             "var old=document.getElementById('vaachak-style');if(old)old.parentNode.removeChild(old);" +
@@ -120,9 +202,12 @@ Page {
             "window.vaachakPages=Math.max(1,Math.ceil((width+m-1)/W));" +
             "window.vaachakGo=function(p){p=Math.max(0,Math.min(window.vaachakPages-1,p));" +
             "document.body.style.webkitTransform='translateX(-'+(p*W)+'px)';window.scrollTo(0,0);" +
+            "window.vaachakText&&window.vaachakText.redraw();" +
             "navigator.cascades.postMessage(JSON.stringify({page:p,pages:window.vaachakPages}));};" +
-            "var start=" + start + ";" +
-            "window.vaachakGo(start<0?window.vaachakPages-1:Math.floor(start*window.vaachakPages));" +
+            "var start=" + start + ",at=" + offset + ";" +
+            "at=at>=0&&window.vaachakText?window.vaachakText.pageOf(at):-1;" +
+            "window.vaachakText&&window.vaachakText.setMarks(" + reader.webMarks + ");" +
+            "window.vaachakGo(at>=0?at:start<0?window.vaachakPages-1:Math.floor(start*window.vaachakPages));" +
             "})();";
         webView.evaluateJavaScript(script);
     }
@@ -148,7 +233,7 @@ Page {
     function restyleWebPage() {
         // Theme or font changes restyle in place; layout changes reopen the book.
         if (reader.webMode && readerPage.webPages > 0) {
-            readerPage.layoutWebPage(readerPage.webPage / readerPage.webPages);
+            readerPage.layoutWebPage(readerPage.webPage / readerPage.webPages, -1);
         }
     }
 
@@ -157,14 +242,20 @@ Page {
         reader.cancelSearch();
         searchSheet.cleanup();
         settingsSheet.cleanup();
-        reader.definitionReady.disconnect(readerPage.showDefinition);
+        selectionCard.cleanup();
+        askSheet.cleanup();
+        reader.setSelectionLayer(null);
+        reader.highlightsChanged.disconnect(readerPage.drawWebMarks);
+        highlights.saveFailed.disconnect(readerPage.saveFailed);
         reader.webTurn.disconnect(readerPage.webTurn);
         reader.webChapterChanged.disconnect(readerPage.loadWebChapter);
         reader.settingsChanged.disconnect(readerPage.restyleWebPage);
     }
 
     onCreationCompleted: {
-        reader.definitionReady.connect(readerPage.showDefinition);
+        reader.setSelectionLayer(selectionLayer);
+        reader.highlightsChanged.connect(readerPage.drawWebMarks);
+        highlights.saveFailed.connect(readerPage.saveFailed);
         reader.webTurn.connect(readerPage.webTurn);
         reader.webChapterChanged.connect(readerPage.loadWebChapter);
         reader.settingsChanged.connect(readerPage.restyleWebPage);
@@ -215,6 +306,18 @@ Page {
             imageSource: "asset:///images/ic_bookmarked.png"
             ActionBar.placement: ActionBarPlacement.InOverflow
             onTriggered: bookmarksSheet.open()
+        },
+        ActionItem {
+            title: qsTr("Highlights & notes")
+            imageSource: "asset:///images/ic_highlight.png"
+            ActionBar.placement: ActionBarPlacement.InOverflow
+            onTriggered: highlightsSheet.open()
+        },
+        ActionItem {
+            title: qsTr("Recap with AI")
+            imageSource: "asset:///images/ic_ai.png"
+            ActionBar.placement: ActionBarPlacement.InOverflow
+            onTriggered: readerPage.askRecap()
         }
     ]
 
@@ -267,7 +370,7 @@ Page {
             onTouch: readerPage.pageTouch(event)
             gestureHandlers: [
                 LongPressHandler {
-                    onLongPressed: readerPage.lookUpAt(event.x, event.y)
+                    onLongPressed: readerPage.selectAt(event.x, event.y)
                 }
             ]
         }
@@ -291,16 +394,13 @@ Page {
             }
             onLoadingChanged: {
                 if (loadRequest.status == WebLoadStatus.Succeeded) {
-                    readerPage.layoutWebPage(reader.webStart);
+                    readerPage.layoutWebPage(reader.webStart, reader.webOffset);
                 } else if (loadRequest.status == WebLoadStatus.Failed) {
                     readerPage.webFailed();
                 }
             }
             onMessageReceived: {
-                var position = JSON.parse(message.data);
-                readerPage.webPage = position.page;
-                readerPage.webPages = position.pages;
-                reader.webPageShown(position.page, position.pages);
+                readerPage.webMessage(JSON.parse(message.data));
             }
         }
 
@@ -312,30 +412,59 @@ Page {
             verticalAlignment: VerticalAlignment.Fill
             background: Color.Transparent
             onTouch: readerPage.pageTouch(event)
+            gestureHandlers: [
+                LongPressHandler {
+                    onLongPressed: readerPage.selectAt(event.x, event.y)
+                }
+            ]
         }
 
-        // Loading spinner and errors.
+        // The selected text's boxes and handles, drawn by the reader. Touches
+        // go through to the page.
         Container {
-            visible: reader.busy || reader.status != ""
-            horizontalAlignment: HorizontalAlignment.Center
-            verticalAlignment: VerticalAlignment.Center
-            leftPadding: 40
-            rightPadding: 40
+            id: selectionLayer
+            layout: AbsoluteLayout {}
+            horizontalAlignment: HorizontalAlignment.Fill
+            verticalAlignment: VerticalAlignment.Fill
             overlapTouchPolicy: OverlapTouchPolicy.Allow
             touchPropagationMode: TouchPropagationMode.None
-            ActivityIndicator {
-                running: reader.busy
-                visible: reader.busy
-                horizontalAlignment: HorizontalAlignment.Center
-                preferredWidth: 120
-                preferredHeight: 120
-            }
-            Label {
-                text: reader.status
-                multiline: true
-                horizontalAlignment: HorizontalAlignment.Center
-                textStyle.textAlign: TextAlign.Center
-                textStyle.color: Color.create(reader.inkColor)
+        }
+
+        // What went wrong, in place of a page.
+        Label {
+            visible: reader.status != "" && !reader.loading && !reader.busy
+            text: reader.status
+            multiline: true
+            horizontalAlignment: HorizontalAlignment.Center
+            verticalAlignment: VerticalAlignment.Center
+            leftMargin: 40
+            rightMargin: 40
+            textStyle.textAlign: TextAlign.Center
+            textStyle.color: Color.create(reader.inkColor)
+        }
+
+        // Only when a page is slow to come.
+        BusyCard {
+            running: reader.loading
+            text: reader.status != "" ? reader.status : qsTr("Laying out the chapter…")
+            horizontalAlignment: HorizontalAlignment.Center
+            verticalAlignment: VerticalAlignment.Center
+        }
+
+        // Definition and actions for the selected text, clear of the text.
+        SelectionCard {
+            id: selectionCard
+            visible: reader.hasSelection && readerPage.dragEnd == 0
+            horizontalAlignment: HorizontalAlignment.Fill
+            verticalAlignment: reader.selectionLow ? VerticalAlignment.Top : VerticalAlignment.Bottom
+            onHighlight: readerPage.saveHighlight()
+            onNote: noteSheet.add()
+            onAsk: askSheet.about(reader.selectedText)
+            onCopy: {
+                reader.copySelection();
+                reader.clearSelection();
+                readerToast.body = qsTr("Copied");
+                readerToast.show();
             }
         }
 
@@ -441,13 +570,17 @@ Page {
                 }
             }
         },
-        SystemDialog {
-            id: definitionDialog
-            confirmButton.label: qsTr("Close")
-            cancelButton.label: undefined
+        HighlightsSheet {
+            id: highlightsSheet
+        },
+        NoteSheet {
+            id: noteSheet
+        },
+        AskSheet {
+            id: askSheet
         },
         SystemToast {
-            id: dictionaryToast
+            id: readerToast
         }
     ]
 }
