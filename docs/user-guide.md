@@ -21,6 +21,57 @@ Connect the phone over USB or Wi-Fi file sharing and copy files in, then tap
 If something will not open, the reason is written to
 `documents/vaachak-leisure-log.txt`.
 
+### Adding a dictionary
+
+Vaachak reads StarDict dictionaries. Make a `Dictionaries` folder in
+Documents, and give each dictionary a folder of its own:
+
+```
+Documents/Dictionaries/gcide/
+    gcide.ifo
+    gcide.idx
+    gcide.dict.dz     (or gcide.dict)
+    gcide.syn         (only some have one)
+```
+
+The files keep the names they came with, but all of one dictionary's must
+start with the same name. If yours came as a `.zip` or `.tar` archive, unpack
+it first. A `Dictionaries` folder at the top of the media card works too. Open
+a book, touch and hold a word and tap **Define**. If you add a dictionary when
+you already had one, close and reopen the app.
+
+### Files copied over SSH
+
+Files downloaded on the phone, or copied over USB or Wi-Fi file sharing, need
+no setup. Files copied with `scp` as `root` belong to root, and the app and the
+phone's audio player may not be able to read them. Hand them over to the
+phone's shared user and group, `nowplaying` and `1000_shared`: files with mode
+660, folders with 770.
+
+`bb10` below is the phone's name in your `~/.ssh/config`. For a dictionary:
+
+```bash
+ssh bb10 'mkdir -p /accounts/1000/shared/documents/Dictionaries'
+scp -r gcide bb10:/accounts/1000/shared/documents/Dictionaries/
+ssh bb10 'cd /accounts/1000/shared/documents && chown -R nowplaying:1000_shared Dictionaries && find Dictionaries -type d -exec chmod 770 {} \; && find Dictionaries -type f -exec chmod 660 {} \;'
+```
+
+For a book, comic or audiobook in Downloads:
+
+```bash
+ssh bb10 'cd /accounts/1000/shared/downloads && chown nowplaying:1000_shared *.m4b && chmod 660 *.m4b'
+```
+
+The folders on the phone, as SSH sees them:
+
+| Folder | Path |
+| --- | --- |
+| Books | `/accounts/1000/shared/books` |
+| Documents | `/accounts/1000/shared/documents` |
+| Downloads | `/accounts/1000/shared/downloads` |
+| Audiobooks | `/accounts/1000/shared/audiobooks` |
+| Media card | `/accounts/1000/removable/sdcard` |
+
 ## The tabs
 
 The app opens on a tab menu: **Books**, **Catalogs**, **Comics**,
