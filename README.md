@@ -81,6 +81,10 @@ New here? Read the [user guide](docs/user-guide.md).
 | Fonts (TTF, OTF) | Documents/Fonts |
 | Dictionaries (StarDict `.ifo`, `.idx`, `.dict` or `.dict.dz`) | Documents/Dictionaries, one folder per dictionary |
 
+[Adding a dictionary](docs/user-guide.md#adding-a-dictionary) shows the folder
+layout, and [Files copied over SSH](docs/user-guide.md#files-copied-over-ssh)
+the permissions that files need when `scp` put them there.
+
 Music folders are left alone unless they contain an `Audiobooks` folder.
 If something will not open, the reason is written to
 `documents/vaachak-leisure-log.txt`.
