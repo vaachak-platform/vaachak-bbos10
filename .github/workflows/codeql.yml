@@ -35,14 +35,14 @@ jobs:
           - language: actions
             build-mode: none
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           submodules: ${{ matrix.language == 'c-cpp' && 'recursive' || 'false' }}
           persist-credentials: false
       - name: Install build dependencies
         if: matrix.language == 'c-cpp'
         run: sudo apt-get update && sudo apt-get install -y ninja-build pkg-config libwolfssl-dev
-      - uses: github/codeql-action/init@0d579ffd059c29b07949a3cce3983f0780820c98
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
@@ -52,6 +52,6 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build
-      - uses: github/codeql-action/analyze@0d579ffd059c29b07949a3cce3983f0780820c98
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
         with:
           category: /language:${{ matrix.language }}
